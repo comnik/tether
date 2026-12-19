@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build:wasm": "./scripts/build-wasm.sh",
+    "sync:skills": "node scripts/sync-skills.mjs",
     "build": "cf build",
     "typecheck": "tsc --noEmit",
     "dev": "cf dev",

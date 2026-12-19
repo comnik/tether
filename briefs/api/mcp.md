@@ -5,7 +5,7 @@
 - **Check-gated publish (`POST /domains/:space/publish` / MCP `publish`):** Verifies a brief before indexing it. If any claim fails verification, returns HTTP `422` (`isError: true` in MCP) with a structured `failures` trace without modifying `notes` or `edges`. If all claims pass (`verdict === "true"`), atomically indexes `notes`, bi-directional `edges`, and `checks`.
 - **Grounded lookup (`GET /domains/:space/about` / MCP `about`):** Queries citing notes for a witness `?uri=` or `?prefix=` (or the whole space) and returns **only currently-verified claims** (`value === "true"` and not assumed) plus explicit `(assume ...)` statements, while listing drifted and unchecked notes separately.
 - **Drift-aware recheck (`POST /domains/:space/recheck` / MCP `recheck`):** Re-verifies selected notes through `CachingOracle<JevBatcher>` + DO SQLite `oracle_cache` and reports per-note `drift` (`previous_verdict`, `verdict`, `drifted`).
-- **Streamable HTTP MCP (`POST /mcp`, `POST /domains/:space/mcp`):** Exposes `publish`, `about`, `recheck`, `put_witness`, and `status` over JSON-RPC 2.0 (`protocolVersion: "2025-03-26"`), protected by the same `AUTH_TOKEN` Bearer middleware.
+- **Streamable HTTP MCP (`POST /mcp`, `POST /domains/:space/mcp`):** Exposes tools (`publish`, `about`, `recheck`, `put_witness`, `list_notes`, `list_witnesses`, `status`, `read_skill`), `initialize.instructions`, MCP Resources (`tether://skills/<name>`), and MCP Prompts for bundled `autoground` skills over JSON-RPC 2.0 (`protocolVersion: "2025-03-26"`), protected by the same `AUTH_TOKEN` Bearer middleware.
 
 <!--
 ```brief
@@ -46,11 +46,14 @@
 (claim "src/index.ts routes POST /mcp and /domains/:space/mcp to handleMcpRequest, passing the space parameter for space-scoped MCP routes"
   (witness "../../src/index.ts"))
 
-(claim "handleMcpRequest implements JSON-RPC 2.0 methods initialize, notifications/initialized, ping, tools/list, and tools/call"
+(claim "handleMcpRequest implements JSON-RPC 2.0 methods initialize (returning instructions and tools, resources, prompts capabilities), notifications/initialized, ping, tools/list, tools/call, resources/list, resources/read, prompts/list, and prompts/get"
   (witness "../../src/mcp.ts"))
 
-(claim "tools/list in src/mcp.ts exposes tools publish, about, recheck, put_witness, and status"
+(claim "tools/list in src/mcp.ts exposes tools publish, about, recheck, put_witness, list_notes, list_witnesses, status, and read_skill"
   (witness "../../src/mcp.ts"))
+
+(claim "src/skills.ts bundles the 7 autoground skills (brief-language, brief, verify, link, create-grounded-feature-map, ground-feature-map, briefmode) under tether://skills/<name>"
+  (witness "../../src/skills.ts"))
 ```
 -->
 

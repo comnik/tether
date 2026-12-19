@@ -1,6 +1,7 @@
 import { putContentAddressedBlob } from "./blobs";
 import type { GroundedDomainDO } from "./domain-do";
 import type { Env, WorkerExports } from "./env";
+import { BUNDLED_SKILLS, findSkill, findSkillByUri } from "./skills";
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -10,6 +11,48 @@ interface JsonRpcRequest {
 }
 
 const MCP_PROTOCOL_VERSION = "2025-03-26";
+
+const TETHER_SKILL_NOTE =
+  "Note: You are running over the tether MCP server. Substitute `put_witness` + `publish` / `recheck` for local `autoground check` CLI commands.";
+
+function buildInstructions(defaultSpace?: string): string {
+  const spaceLine = defaultSpace
+    ? `This endpoint is pre-bound to space "${defaultSpace}" (you may omit the \`space\` argument on tool calls).\n\n`
+    : "";
+  return `${spaceLine}You are connected to **tether (⊩)** — an associative, self-verifying hypertext layer grounded by \`autoground\`.
+
+Every note stored in tether is a \`.brief\` (or Markdown with \`\`\`brief fences) whose claims are machine-checked against cited witness files. Notes that pass verification are indexed bi-directionally so any agent can later query \`about(uri)\` and receive only currently-verified claims and explicit \`(assume ...)\` statements.
+
+### Core workflow
+1. **Check what is already known:** Call \`about(uri)\` or \`about(prefix)\` (or \`list_notes\` / \`list_witnesses\`) before exploring from scratch.
+2. **Upload evidence:** Before citing a file in a brief, ingest it with \`put_witness(uri, content)\` using the exact relative path/URI your brief will cite.
+3. **Publish (verify-then-index):** Call \`publish(id, source, path?)\`.
+   - If all claims verify (\`verdict: "true"\`), the note and its bi-directional witness edges are indexed.
+   - If any claim fails (\`isError: true\`, HTTP 422), nothing is indexed and the structured \`failures\` trace is returned — tighten or decompose the failing claims (or record uncheckable premises as \`(assume ...)\`) and retry. Resolved sub-claims are cached in \`oracle_cache\` so retries are cheap.
+4. **Detect drift:** When witnesses change, upload updated witnesses via \`put_witness\` and run \`recheck(witness_uri | witness_prefix | note_ids)\`. Drifted notes stop contributing failed claims to \`about(uri)\`.
+
+### Minimal \`.brief\` syntax
+\`\`\`brief
+(name Server)
+(assume "External SLA requires < 10s timeout")
+(claim "Server listens on port 8787"
+  (witness "src/server.ts"))
+(claim "Server starts cleanly"
+  (and
+    "Server listens on port 8787"
+    (claim "Health endpoint returns ok true"
+      (witness "src/server.ts"))))
+\`\`\`
+- Keep leaf claims short and atomic (one concrete fact per claim).
+- Never use backticks inside readings or string arguments.
+- Witness paths must exactly match URIs ingested via \`put_witness\` (briefs cannot cite \`.brief\` files as witnesses).
+- Markdown notes are supported when \`is_markdown: true\` (or \`path\` ends in \`.md\`): only fenced \`\`\`brief blocks are verified (wrap them in \`<!-- ... -->\` to keep rendered Markdown clean).
+
+### Bundled \`autoground\` skills
+Full reference docs and methodology guides are bundled on this server (\`brief-language\`, \`brief\`, \`verify\`, \`link\`, \`create-grounded-feature-map\`, \`ground-feature-map\`, \`briefmode\`).
+Read them via MCP resources (\`tether://skills/<name>\`), MCP prompts, or the \`read_skill(name)\` tool — start with \`brief-language\` if you need namespaces, \`term\`, \`sense\`, \`detail\`, \`define\`, \`certify\`, or \`ground\`.
+When following those guides over tether MCP, substitute \`put_witness\` + \`publish\` / \`recheck\` for local \`autoground check\` CLI commands.`;
+}
 
 function getDomainStub(
   ctx: ExecutionContext,
@@ -44,12 +87,13 @@ function toolDefinitions(defaultSpace?: string) {
       : "Domain/repo space name.",
   };
   const reqSpace = defaultSpace ? [] : ["space"];
+  const skillNames = BUNDLED_SKILLS.map((s) => s.name);
 
   return [
     {
       name: "publish",
       description:
-        "Verify and publish a grounded brief or Markdown note. If any claim fails verification, the note is NOT indexed and the structured failure trace is returned so you can tighten claims and retry. If all claims pass, the note and its bi-directional witness edges are indexed.",
+        'Verify and publish a grounded .brief or Markdown note. Ingest cited files first via put_witness. If any claim fails, nothing is indexed and the structured failure trace is returned so you can tighten claims and retry. Example .brief:\n(assume "External SLA < 10s")\n(claim "Server listens on port 8787" (witness "src/server.ts"))\n(Call read_skill("brief-language") for full syntax; never use backticks in readings.)',
       inputSchema: {
         type: "object",
         properties: {
@@ -114,6 +158,32 @@ function toolDefinitions(defaultSpace?: string) {
       },
     },
     {
+      name: "list_notes",
+      description:
+        "List notes stored in the space, optionally filtered by exact witness URI or witness path prefix.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          space: spaceProp,
+          uri: { type: "string", description: "Filter to notes citing this exact witness URI." },
+          prefix: { type: "string", description: "Filter to notes citing witnesses under this prefix." },
+        },
+        required: [...reqSpace],
+      },
+    },
+    {
+      name: "list_witnesses",
+      description: "List witness URIs stored in the space, optionally filtered by path prefix.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          space: spaceProp,
+          prefix: { type: "string", description: "Filter to witnesses starting with this prefix." },
+        },
+        required: [...reqSpace],
+      },
+    },
+    {
       name: "status",
       description: "Get domain counts (notes, edges, witnesses, checks, oracle_cache) and latest verdict breakdown.",
       inputSchema: {
@@ -122,6 +192,22 @@ function toolDefinitions(defaultSpace?: string) {
           space: spaceProp,
         },
         required: [...reqSpace],
+      },
+    },
+    {
+      name: "read_skill",
+      description:
+        "Read a bundled autoground skill or language reference (start with brief-language for full .brief syntax).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          name: {
+            type: "string",
+            enum: skillNames,
+            description: "Skill name to read.",
+          },
+        },
+        required: ["name"],
       },
     },
   ];
@@ -134,6 +220,27 @@ async function callTool(
   ctx: ExecutionContext,
   defaultSpace?: string,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
+  if (name === "read_skill") {
+    const skillName = typeof args.name === "string" ? args.name : "";
+    const skill = findSkill(skillName);
+    if (!skill) {
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              error: `unknown skill: ${skillName}`,
+              available: BUNDLED_SKILLS.map((s) => s.name),
+            }),
+          },
+        ],
+      };
+    }
+    const text = skill.isWorkflow ? `${TETHER_SKILL_NOTE}\n\n${skill.content}` : skill.content;
+    return { content: [{ type: "text", text }] };
+  }
+
   const space = (typeof args.space === "string" && args.space.trim()) || defaultSpace;
   if (!space) {
     return {
@@ -249,6 +356,27 @@ async function callTool(
     };
   }
 
+  if (name === "list_notes") {
+    const u = new URL("https://tether.internal/notes");
+    if (typeof args.uri === "string" && args.uri) u.searchParams.set("uri", args.uri);
+    if (typeof args.prefix === "string" && args.prefix) u.searchParams.set("prefix", args.prefix);
+    const resp = await stub.fetch(new Request(u.toString(), { method: "GET" }));
+    return {
+      isError: !resp.ok,
+      content: [{ type: "text", text: await resp.text() }],
+    };
+  }
+
+  if (name === "list_witnesses") {
+    const u = new URL("https://tether.internal/witnesses");
+    if (typeof args.prefix === "string" && args.prefix) u.searchParams.set("prefix", args.prefix);
+    const resp = await stub.fetch(new Request(u.toString(), { method: "GET" }));
+    return {
+      isError: !resp.ok,
+      content: [{ type: "text", text: await resp.text() }],
+    };
+  }
+
   if (name === "status") {
     const resp = await stub.fetch(new Request("https://tether.internal/status", { method: "GET" }));
     return {
@@ -298,8 +426,13 @@ export async function handleMcpRequest(
   if (body.method === "initialize") {
     return rpcResult(body.id, {
       protocolVersion: MCP_PROTOCOL_VERSION,
-      capabilities: { tools: {} },
+      capabilities: {
+        tools: {},
+        resources: {},
+        prompts: {},
+      },
       serverInfo: { name: "tether", version: "0.1.0" },
+      instructions: buildInstructions(defaultSpace),
     });
   }
 
@@ -323,6 +456,78 @@ export async function handleMcpRequest(
     }
     const result = await callTool(toolName, toolArgs, env, ctx, defaultSpace);
     return rpcResult(body.id, result);
+  }
+
+  if (body.method === "resources/list") {
+    return rpcResult(body.id, {
+      resources: BUNDLED_SKILLS.map((s) => ({
+        uri: s.uri,
+        name: s.name,
+        description: s.description,
+        mimeType: "text/markdown",
+      })),
+    });
+  }
+
+  if (body.method === "resources/read") {
+    const uri = typeof body.params?.uri === "string" ? body.params.uri : "";
+    const skill = findSkillByUri(uri);
+    if (!skill) {
+      return rpcError(body.id, -32002, `Resource not found: ${uri}`);
+    }
+    const text = skill.isWorkflow ? `${TETHER_SKILL_NOTE}\n\n${skill.content}` : skill.content;
+    return rpcResult(body.id, {
+      contents: [
+        {
+          uri: skill.uri,
+          mimeType: "text/markdown",
+          text,
+        },
+      ],
+    });
+  }
+
+  if (body.method === "prompts/list") {
+    return rpcResult(body.id, {
+      prompts: BUNDLED_SKILLS.filter((s) => s.isWorkflow).map((s) => ({
+        name: s.name,
+        description: s.description,
+        arguments: [
+          {
+            name: "instructions",
+            description: "Optional target path, scope, or task instructions.",
+            required: false,
+          },
+        ],
+      })),
+    });
+  }
+
+  if (body.method === "prompts/get") {
+    const name = typeof body.params?.name === "string" ? body.params.name : "";
+    const skill = findSkill(name);
+    if (!skill || !skill.isWorkflow) {
+      return rpcError(body.id, -32602, `Prompt not found: ${name}`);
+    }
+    const args =
+      body.params?.arguments && typeof body.params.arguments === "object"
+        ? (body.params.arguments as Record<string, unknown>)
+        : {};
+    const extra = typeof args.instructions === "string" && args.instructions.trim()
+      ? `\n\nUser instructions: ${args.instructions.trim()}`
+      : "";
+    return rpcResult(body.id, {
+      description: skill.description,
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `${TETHER_SKILL_NOTE}\n\n${skill.content}${extra}`,
+          },
+        },
+      ],
+    });
   }
 
   return rpcError(body.id, -32601, `Method not found: ${body.method}`);
