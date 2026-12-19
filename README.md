@@ -24,3 +24,34 @@ incoming references.
 
 ## How
 
+Tether runs on Cloudflare Workers with:
+- **IO-free `autoground` WASM core** (prebuilt in `src/wasm-pkg/` — builds with plain `npm install`, no Rust toolchain required)
+- **One SQLite-backed `GroundedDomainDO` per space** (`notes`, bi-directional URI + prefix `edges`, `witnesses`, `checks`, and model-scoped `oracle_cache`)
+- **Content-addressed R2 (`BLOBS`)** written directly from the stateless edge Worker (`sha256/<digest>` — blob bytes never flow through the DO)
+- **Cloudflare Workers AI (`typesafe/jev-1.14.0`)** via AI Gateway (`default`)
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/comnik/tether)
+
+### Quickstart
+
+```bash
+npm install
+npx cf auth login
+npm run dev
+```
+
+To enable `typesafe/jev-1.14.0`, configure either **AI Gateway Unified Billing** or a **TypeSafe BYOK key** (`typesafe`) on your account's `default` AI Gateway, then run:
+
+```bash
+npm run smoke:jev
+```
+
+To lock down all endpoints (except `GET /health`) with a bearer token in production:
+
+```bash
+npx cf workers secrets put AUTH_TOKEN
+```
+
+See [briefs/api/README.md](./briefs/api/README.md) for the grounded v1 API feature map and [briefs/architecture/architecture.brief](./briefs/architecture/architecture.brief) for verified architectural invariants.
+
+

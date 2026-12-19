@@ -10,6 +10,33 @@ function getDomainNamespace(ctx: ExecutionContext): DurableObjectNamespace<Groun
   return (ctx as unknown as { exports: WorkerExports }).exports.GroundedDomainDO;
 }
 
+function timingSafeEqual(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ab.byteLength !== bb.byteLength) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < ab.byteLength; i++) {
+    diff |= ab[i] ^ bb[i];
+  }
+  return diff === 0;
+}
+
+function checkBearerAuth(request: Request, env: Env): Response | null {
+  const expected = env.AUTH_TOKEN;
+  if (!expected) {
+    return null;
+  }
+  const auth = request.headers.get("authorization") ?? "";
+  const prefix = "Bearer ";
+  if (!auth.startsWith(prefix) || !timingSafeEqual(auth.slice(prefix.length), expected)) {
+    return Response.json({ error: "unauthorized" }, { status: 401 });
+  }
+  return null;
+}
+
 async function handleWorkerPutNote(
   request: Request,
   env: Env,
@@ -174,8 +201,14 @@ export default {
       return Response.json({
         ok: true,
         service: "tether",
+        auth_enabled: Boolean(env.AUTH_TOKEN),
         engine: getEngineInfo(),
       });
+    }
+
+    const authError = checkBearerAuth(request, env);
+    if (authError) {
+      return authError;
     }
 
     if (url.pathname === "/smoke/jev" && (request.method === "GET" || request.method === "POST")) {

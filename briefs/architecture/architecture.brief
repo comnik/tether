@@ -27,21 +27,23 @@
     (witness "../../cloudflare.config.ts"))
   (claim "cloudflare.config.ts binds AI as a Workers AI binding with remote dev enabled"
     (witness "../../cloudflare.config.ts"))
-  (claim "cloudflare.config.ts binds BLOBS to the R2 bucket tether-blobs"
+  (claim "cloudflare.config.ts binds BLOBS to an R2 bucket via bindings.r2()"
     (witness "../../cloudflare.config.ts"))
   (claim "cloudflare.config.ts declares GroundedDomainDO as a Durable Object export with sqlite storage"
     (witness "../../cloudflare.config.ts"))
-  (claim "Env types AI and BLOBS and WorkerExports types GroundedDomainDO in TypeScript"
+  (claim "Env types AI, BLOBS, and optional AUTH_TOKEN, and WorkerExports types GroundedDomainDO in TypeScript"
     (witness "../../src/env.ts"))
 
   (claim "The Worker runtime combines a remote Workers AI binding, an R2 bucket, and a SQLite-backed Durable Object"
     (and
       "cloudflare.config.ts binds AI as a Workers AI binding with remote dev enabled"
-      "cloudflare.config.ts binds BLOBS to the R2 bucket tether-blobs"
+      "cloudflare.config.ts binds BLOBS to an R2 bucket via bindings.r2()"
       "cloudflare.config.ts declares GroundedDomainDO as a Durable Object export with sqlite storage")))
 
 (detail
-  (claim "GET /health returns service health and engine metadata from getEngineInfo"
+  (claim "GET /health returns service health, auth_enabled status, and engine metadata from getEngineInfo without requiring AUTH_TOKEN"
+    (witness "../../src/index.ts"))
+  (claim "When env.AUTH_TOKEN is configured, src/index.ts requires a matching Authorization Bearer token on every route other than GET /health and returns HTTP 401 JSON on mismatch"
     (witness "../../src/index.ts"))
   (claim "GET or POST /smoke/jev dispatches to runJevSmokeTest and catches errors as HTTP 500 JSON"
     (witness "../../src/index.ts"))
@@ -54,7 +56,7 @@
 
   (claim "The Worker router isolates each domain space into its own GroundedDomainDO instance while exposing health and smoke endpoints"
     (and
-      "GET /health returns service health and engine metadata from getEngineInfo"
+      "GET /health returns service health, auth_enabled status, and engine metadata from getEngineInfo without requiring AUTH_TOKEN"
       "GET or POST /smoke/jev dispatches to runJevSmokeTest and catches errors as HTTP 500 JSON"
       "Requests matching /domains/:space target a GroundedDomainDO instance keyed by idFromName(space)")))
 

@@ -6,9 +6,7 @@ export default defineConfig({
 		compatibilityDate: "2026-01-01",
 		entrypoint: "src/index.ts",
 		env: {
-			BLOBS: bindings.r2({
-				name: "tether-blobs",
-			}),
+			BLOBS: bindings.r2(),
 			AI: bindings.ai({
 				dev: {
 					remote: true,

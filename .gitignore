@@ -2,5 +2,4 @@ node_modules/
 .wrangler/
 .cloudflare/
 wasm/target/
-src/wasm-pkg/
 .DS_Store

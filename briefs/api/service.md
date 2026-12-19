@@ -6,11 +6,16 @@
 - **Live Workers AI smoke test:** Runs an end-to-end verification pass through `WasmCheckSession` → `JevBatcher` → `env.AI.run("typesafe/jev", ...)` → `JevBatch::parse_response` → `Prepared::settle`, covering both multi-brief text claim deduplication/batching and an optional 280×280 PNG image witness.
 - **Route discovery fallback:** Unknown paths return HTTP `404` with the list of supported routes.
 
+- **Optional bearer authentication:** When the `AUTH_TOKEN` secret is set, every route except `GET /health` requires `Authorization: Bearer <AUTH_TOKEN>` (returning HTTP `401` JSON on mismatch). `GET /health` reports `auth_enabled`.
+
 <!--
 ```brief
 (ns tether.api.service)
 
-(claim "GET /health returns HTTP 200 JSON containing ok true, service tether, and engine info from getEngineInfo"
+(claim "GET /health returns HTTP 200 JSON containing ok true, service tether, auth_enabled, and engine info from getEngineInfo"
+  (witness "../../src/index.ts"))
+
+(claim "When env.AUTH_TOKEN is set, src/index.ts checks Authorization Bearer using timingSafeEqual on all routes except GET /health and returns HTTP 401 JSON on failure"
   (witness "../../src/index.ts"))
 
 (claim "engine_info returns JSON with default_model, question_budget, and default_body_bytes"
