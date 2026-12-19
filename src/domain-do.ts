@@ -1,7 +1,35 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
 import { runJevBatch, WORKERS_AI_JEV_MODEL } from "./jev";
-import { getEngineInfo, inspectBrief, WasmCheckSession } from "./wasm";
+import {
+  type BriefCheckReport,
+  type ClaimNodeReport,
+  getEngineInfo,
+  inspectBrief,
+  WasmCheckSession,
+} from "./wasm";
+
+function collectClaimFailures(claims: ClaimNodeReport[]): Array<{
+  text: string;
+  expanded?: string;
+  source?: string;
+  value: string;
+  failure?: ClaimNodeReport["failure"];
+  oracle?: ClaimNodeReport["oracle"];
+  cites?: string[];
+}> {
+  return claims
+    .filter((c) => c.value !== "true")
+    .map((c) => ({
+      text: c.text,
+      ...(c.expanded ? { expanded: c.expanded } : {}),
+      ...(c.source ? { source: c.source } : {}),
+      value: c.value,
+      ...(c.failure ? { failure: c.failure } : {}),
+      ...(c.oracle ? { oracle: c.oracle } : {}),
+      ...(c.cites ? { cites: c.cites } : {}),
+    }));
+}
 
 function witnessPrefixOf(uri: string): string {
   const idx = uri.lastIndexOf("/");
@@ -151,8 +179,14 @@ export class GroundedDomainDO extends DurableObject<Env> {
       if (request.method === "POST" && path === "/notes/commit") {
         return await this.handleCommitNote(request);
       }
+      if (request.method === "POST" && path === "/notes/publish") {
+        return await this.handlePublishNote(request);
+      }
       if (request.method === "GET" && path === "/notes") {
         return this.handleGetNotes(url);
+      }
+      if (request.method === "GET" && path === "/about") {
+        return this.handleAbout(url);
       }
 
       const noteChecksMatch = path.match(/^\/notes\/([^/]+)\/checks$/);
@@ -180,7 +214,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
       if (request.method === "DELETE" && path === "/witnesses") {
         return this.handleDeleteWitness(url);
       }
-      if (request.method === "POST" && path === "/check") {
+      if (request.method === "POST" && (path === "/check" || path === "/recheck")) {
         return await this.handleCheck(request);
       }
       return Response.json({ error: "not found" }, { status: 404 });
@@ -330,6 +364,311 @@ export class GroundedDomainDO extends DurableObject<Env> {
       content_sha256: body.content_sha256,
       deduplicated: body.deduplicated ?? false,
       inspection,
+    });
+  }
+
+  /**
+   * Check-gated publish: verifies a brief stored in R2 before indexing it.
+   * On failure (verdict !== "true"), returns HTTP 422 with structured failures
+   * without mutating `notes`, `edges`, or `checks` (while still caching oracle answers).
+   * On pass (verdict === "true"), indexes `notes`, `edges`, and `checks`.
+   */
+  private async handlePublishNote(request: Request): Promise<Response> {
+    const body = (await request.json()) as {
+      id?: string;
+      path?: string;
+      r2_key?: string;
+      content_sha256?: string;
+      is_markdown?: boolean;
+      model?: string;
+      deduplicated?: boolean;
+    };
+    if (!body.id || !body.r2_key || !body.content_sha256) {
+      return Response.json(
+        { error: "`id`, `r2_key`, and `content_sha256` are required" },
+        { status: 400 },
+      );
+    }
+    assertContentAddressedKey(body.r2_key, body.content_sha256);
+
+    const obj = await this.env.BLOBS.get(body.r2_key);
+    if (!obj) {
+      return Response.json({ error: `blob ${body.r2_key} not found in BLOBS` }, { status: 404 });
+    }
+    const source = await obj.text();
+    const notePath = body.path ?? body.id;
+    const isMarkdown = body.is_markdown ?? notePath.endsWith(".md");
+    const modelId = body.model ?? WORKERS_AI_JEV_MODEL;
+    const namespaces = await this.loadAllNamespaces(body.id);
+    const inspection = inspectBrief(source, {
+      isMarkdown,
+      path: notePath,
+      namespaces,
+    });
+
+    const started = Date.now();
+    const session = new WasmCheckSession();
+    try {
+      for (const ns of namespaces) {
+        session.addNamespace(ns.path, ns.source, ns.is_markdown);
+      }
+      for (const witnessUri of inspection.cited_witnesses) {
+        const w = this.sql
+          .exec<WitnessRow>("SELECT * FROM witnesses WHERE uri = ?", witnessUri)
+          .toArray()[0];
+        if (!w) continue;
+        const wObj = await this.env.BLOBS.get(w.r2_key);
+        if (!wObj) continue;
+        session.addWitness(witnessUri, new Uint8Array(await wObj.arrayBuffer()));
+      }
+
+      session.submitBrief({
+        id: body.id,
+        path: notePath,
+        source,
+        isMarkdown,
+      });
+
+      const pending = session.pendingDigests();
+      let cacheHits = 0;
+      for (const digest of pending) {
+        const cached = this.sql
+          .exec<{ answer_json: string }>(
+            "SELECT answer_json FROM oracle_cache WHERE digest = ? AND model = ?",
+            digest,
+            modelId,
+          )
+          .toArray()[0];
+        if (cached) {
+          cacheHits += session.resolveCached(digest, cached.answer_json);
+        }
+      }
+
+      const batches = session.drainBatches();
+      const results = await Promise.all(
+        batches.map(async (batch) => {
+          try {
+            const run = await runJevBatch(this.env.AI, batch, { model: modelId });
+            return { batch, ok: true as const, response: run.response };
+          } catch (err) {
+            return {
+              batch,
+              ok: false as const,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }),
+      );
+
+      const now = Date.now();
+      for (const item of results) {
+        if (item.ok) {
+          const accepted = session.acceptResponse(item.batch.index, item.response);
+          for (const entry of accepted.resolved) {
+            this.sql.exec(
+              `INSERT OR REPLACE INTO oracle_cache (digest, model, answer_json, created_at)
+               VALUES (?, ?, ?, ?)`,
+              entry.digest,
+              modelId,
+              JSON.stringify(entry.answer),
+              now,
+            );
+          }
+        } else {
+          session.failBatch(item.batch.index, item.error);
+        }
+      }
+
+      const settled = session.settle(Date.now() - started);
+      const brief = settled.briefs[0];
+      const report = brief.report;
+
+      if (report.verdict !== "true") {
+        return Response.json(
+          {
+            published: false,
+            id: body.id,
+            path: notePath,
+            model: modelId,
+            verdict: report.verdict,
+            failures: collectClaimFailures(report.claims),
+            cache_hits: cacheHits,
+            batches_run: batches.length,
+            report,
+          },
+          { status: 422 },
+        );
+      }
+
+      // All claims verified — atomically index note, bi-directional edges, and check record.
+      this.sql.exec(
+        `INSERT INTO notes (id, path, namespace, r2_key, content_sha256, is_markdown, claim_count, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           path = excluded.path,
+           namespace = excluded.namespace,
+           r2_key = excluded.r2_key,
+           content_sha256 = excluded.content_sha256,
+           is_markdown = excluded.is_markdown,
+           claim_count = excluded.claim_count,
+           updated_at = excluded.updated_at`,
+        body.id,
+        notePath,
+        inspection.namespace,
+        body.r2_key,
+        body.content_sha256,
+        isMarkdown ? 1 : 0,
+        inspection.claim_count,
+        now,
+      );
+
+      this.sql.exec("DELETE FROM edges WHERE note_id = ?", body.id);
+      for (const uri of inspection.cited_witnesses) {
+        this.sql.exec(
+          "INSERT OR IGNORE INTO edges (note_id, witness_uri, witness_prefix) VALUES (?, ?, ?)",
+          body.id,
+          uri,
+          witnessPrefixOf(uri),
+        );
+      }
+
+      const verifiedClaims = report.claims.filter((c) => c.value === "true").length;
+      this.sql.exec(
+        `INSERT INTO checks (id, note_id, verdict, verified_claims, total_claims, report_json, input_tokens, requests, duration_ms, checked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        crypto.randomUUID(),
+        body.id,
+        report.verdict,
+        verifiedClaims,
+        report.claims.length,
+        JSON.stringify(report),
+        settled.usage.input_tokens,
+        settled.usage.requests,
+        report.duration_ms,
+        now,
+      );
+
+      return Response.json({
+        published: true,
+        id: body.id,
+        path: notePath,
+        r2_key: body.r2_key,
+        content_sha256: body.content_sha256,
+        deduplicated: body.deduplicated ?? false,
+        model: modelId,
+        cited_witnesses: inspection.cited_witnesses,
+        verdict: report.verdict,
+        verified_claims: verifiedClaims,
+        assumptions: report.assumptions,
+        cache_hits: cacheHits,
+        batches_run: batches.length,
+        report,
+      });
+    } finally {
+      session.free();
+    }
+  }
+
+  /**
+   * Return only currently-verified claims and explicit (assume ...) statements
+   * about a witness URI or path prefix (plus drifted/unchecked note IDs separately).
+   */
+  private handleAbout(url: URL): Response {
+    const uri = url.searchParams.get("uri");
+    const prefix = url.searchParams.get("prefix");
+
+    let notes: NoteRow[];
+    if (uri) {
+      notes = this.sql
+        .exec<NoteRow>(
+          `SELECT n.* FROM notes n
+           INNER JOIN edges e ON e.note_id = n.id
+           WHERE e.witness_uri = ?
+           ORDER BY n.updated_at DESC`,
+          uri,
+        )
+        .toArray();
+    } else if (prefix) {
+      const likePattern = `${prefix}%`;
+      notes = this.sql
+        .exec<NoteRow>(
+          `SELECT DISTINCT n.* FROM notes n
+           INNER JOIN edges e ON e.note_id = n.id
+           WHERE e.witness_uri LIKE ? OR e.witness_prefix LIKE ?
+           ORDER BY n.updated_at DESC`,
+          likePattern,
+          likePattern,
+        )
+        .toArray();
+    } else {
+      notes = this.sql.exec<NoteRow>("SELECT * FROM notes ORDER BY updated_at DESC").toArray();
+    }
+
+    const verifiedClaims: Array<{
+      note_id: string;
+      path: string;
+      namespace: string | null;
+      text: string;
+      cites: string[];
+      oracle?: ClaimNodeReport["oracle"];
+      checked_at: number;
+    }> = [];
+    const assumptions: Array<{ note_id: string; path: string; text: string }> = [];
+    const driftedNotes: Array<{ id: string; path: string; verdict: string; checked_at: number }> = [];
+    const uncheckedNoteIds: string[] = [];
+
+    for (const note of notes) {
+      const latest = this.sql
+        .exec<CheckRow>(
+          "SELECT * FROM checks WHERE note_id = ? ORDER BY checked_at DESC, rowid DESC LIMIT 1",
+          note.id,
+        )
+        .toArray()[0];
+
+      if (!latest) {
+        uncheckedNoteIds.push(note.id);
+        continue;
+      }
+
+      if (latest.verdict !== "true") {
+        driftedNotes.push({
+          id: note.id,
+          path: note.path,
+          verdict: latest.verdict,
+          checked_at: latest.checked_at,
+        });
+      }
+
+      const report = JSON.parse(latest.report_json) as BriefCheckReport;
+      let contributed = 0;
+      for (const claim of report.claims) {
+        if (claim.value === "true" && !claim.assumed) {
+          verifiedClaims.push({
+            note_id: note.id,
+            path: note.path,
+            namespace: note.namespace,
+            text: claim.text,
+            cites: claim.cites ?? [],
+            ...(claim.oracle ? { oracle: claim.oracle } : {}),
+            checked_at: latest.checked_at,
+          });
+          contributed += 1;
+        }
+      }
+      if (contributed > 0) {
+        for (const text of report.assumptions ?? []) {
+          assumptions.push({ note_id: note.id, path: note.path, text });
+        }
+      }
+    }
+
+    return Response.json({
+      ...(uri ? { uri } : {}),
+      ...(prefix ? { prefix } : {}),
+      claims: verifiedClaims,
+      assumptions,
+      drifted_notes: driftedNotes,
+      unchecked_note_ids: uncheckedNoteIds,
     });
   }
 
@@ -625,7 +964,18 @@ export class GroundedDomainDO extends DurableObject<Env> {
     }
 
     if (notes.length === 0) {
-      return Response.json({ briefs: [], cache_hits: 0, batches_run: 0 });
+      return Response.json({ briefs: [], drift: [], cache_hits: 0, batches_run: 0 });
+    }
+
+    const previousVerdicts = new Map<string, string | null>();
+    for (const note of notes) {
+      const prev = this.sql
+        .exec<{ verdict: string }>(
+          "SELECT verdict FROM checks WHERE note_id = ? ORDER BY checked_at DESC, rowid DESC LIMIT 1",
+          note.id,
+        )
+        .toArray()[0];
+      previousVerdicts.set(note.id, prev?.verdict ?? null);
     }
 
     const started = Date.now();
@@ -746,10 +1096,21 @@ export class GroundedDomainDO extends DurableObject<Env> {
         );
       }
 
+      const drift = settled.briefs.map((brief) => {
+        const previous = previousVerdicts.get(brief.id) ?? null;
+        return {
+          id: brief.id,
+          previous_verdict: previous,
+          verdict: brief.report.verdict,
+          drifted: previous === "true" && brief.report.verdict !== "true",
+        };
+      });
+
       return Response.json({
         model: modelId,
         cache_hits: cacheHits,
         batches_run: batches.length,
+        drift,
         ...settled,
       });
     } finally {

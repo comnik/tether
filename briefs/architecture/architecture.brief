@@ -126,7 +126,7 @@
     (witness "../../src/index.ts"))
   (claim "GroundedDomainDO never calls BLOBS.put"
     (witness "../../src/domain-do.ts"))
-  (claim "GroundedDomainDO exposes no HTTP route that accepts raw note source or witness payload bytes, handling ingestion exclusively via POST /notes/commit and POST /witnesses/commit"
+  (claim "GroundedDomainDO exposes no HTTP route that accepts raw note source or witness payload bytes, handling ingestion exclusively via POST /notes/commit, POST /notes/publish, and POST /witnesses/commit"
     (witness "../../src/domain-do.ts"))
   (claim "POST /notes/commit and POST /witnesses/commit enforce that r2_key matches sha256/<content_sha256> with a 64-character lowercase hex digest"
     (witness "../../src/domain-do.ts"))
@@ -142,7 +142,7 @@
       "In src/index.ts, PUT /domains/:space/notes encodes body.source as UTF-8, stores it in env.BLOBS via putContentAddressedBlob, and sends only metadata without source to POST /notes/commit on the DO"
       "In src/index.ts, PUT /domains/:space/witnesses accepts JSON text or base64 or raw binary with a uri query parameter, stores bytes in env.BLOBS via putContentAddressedBlob, and sends only metadata without content to POST /witnesses/commit on the DO"
       "GroundedDomainDO never calls BLOBS.put"
-      "GroundedDomainDO exposes no HTTP route that accepts raw note source or witness payload bytes, handling ingestion exclusively via POST /notes/commit and POST /witnesses/commit"
+      "GroundedDomainDO exposes no HTTP route that accepts raw note source or witness payload bytes, handling ingestion exclusively via POST /notes/commit, POST /notes/publish, and POST /witnesses/commit"
       "POST /witnesses/commit checks blob existence with BLOBS.head without reading witness bytes and upserts the witnesses table")))
 
 ;; ── 4. GroundedDomainDO Storage & Bi-Directional Index ───────────────────────

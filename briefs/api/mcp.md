@@ -1,0 +1,83 @@
+# Agent Interface (publish, about, recheck & MCP)
+
+## Sub-features
+
+- **Check-gated publish (`POST /domains/:space/publish` / MCP `publish`):** Verifies a brief before indexing it. If any claim fails verification, returns HTTP `422` (`isError: true` in MCP) with a structured `failures` trace without modifying `notes` or `edges`. If all claims pass (`verdict === "true"`), atomically indexes `notes`, bi-directional `edges`, and `checks`.
+- **Grounded lookup (`GET /domains/:space/about` / MCP `about`):** Queries citing notes for a witness `?uri=` or `?prefix=` (or the whole space) and returns **only currently-verified claims** (`value === "true"` and not assumed) plus explicit `(assume ...)` statements, while listing drifted and unchecked notes separately.
+- **Drift-aware recheck (`POST /domains/:space/recheck` / MCP `recheck`):** Re-verifies selected notes through `CachingOracle<JevBatcher>` + DO SQLite `oracle_cache` and reports per-note `drift` (`previous_verdict`, `verdict`, `drifted`).
+- **Streamable HTTP MCP (`POST /mcp`, `POST /domains/:space/mcp`):** Exposes `publish`, `about`, `recheck`, `put_witness`, and `status` over JSON-RPC 2.0 (`protocolVersion: "2025-03-26"`), protected by the same `AUTH_TOKEN` Bearer middleware.
+
+<!--
+```brief
+(ns tether.api.mcp)
+
+(claim "POST /domains/:space/publish encodes body.source as UTF-8, writes it to env.BLOBS via putContentAddressedBlob, and forwards metadata without source to POST /notes/publish on the DO"
+  (witness "../../src/index.ts"))
+
+(claim "POST /notes/publish returns HTTP 422 with published false and structured failures when report.verdict is not true, without inserting into notes, edges, or checks"
+  (witness "../../src/domain-do.ts"))
+
+(claim "POST /notes/publish upserts notes, replaces edges, and inserts a row into checks when report.verdict is true"
+  (witness "../../src/domain-do.ts"))
+
+(claim "GET /about populates claims only from report.claims entries whose value is true and assumed is falsy in each note's latest check"
+  (witness "../../src/domain-do.ts"))
+
+(claim "GET /about returns assumptions from notes contributing verified claims, drifted_notes for notes whose latest verdict is not true, and unchecked_note_ids for notes with no check rows"
+  (witness "../../src/domain-do.ts"))
+
+(claim "POST /recheck routes to handleCheck, which compares each checked note's previous latest verdict with its new verdict and returns a drift array"
+  (witness "../../src/domain-do.ts"))
+```
+-->
+
+## How to reach it
+
+- HTTP endpoints:
+  - `POST /domains/:space/publish` (`{ id, path?, source, is_markdown?, model? }`)
+  - `GET /domains/:space/about` (`?uri=<exact>` or `?prefix=<dir/>`)
+  - `POST /domains/:space/recheck` (`{ note_ids?, witness_uri?, witness_prefix?, model? }`)
+- Streamable HTTP MCP endpoints:
+  - `POST /mcp` (tools require `space` argument)
+  - `POST /domains/:space/mcp` (pre-binds `space` to `:space`)
+
+<!--
+```brief
+(claim "src/index.ts routes POST /mcp and /domains/:space/mcp to handleMcpRequest, passing the space parameter for space-scoped MCP routes"
+  (witness "../../src/index.ts"))
+
+(claim "handleMcpRequest implements JSON-RPC 2.0 methods initialize, notifications/initialized, ping, tools/list, and tools/call"
+  (witness "../../src/mcp.ts"))
+
+(claim "tools/list in src/mcp.ts exposes tools publish, about, recheck, put_witness, and status"
+  (witness "../../src/mcp.ts"))
+```
+-->
+
+## Behavior & invariants
+
+- **No upload bytes through the DO over MCP:** MCP `publish` and `put_witness` write payload bytes to `env.BLOBS` via `putContentAddressedBlob` in the stateless Worker before calling `POST /notes/publish` or `POST /witnesses/commit` on `GroundedDomainDO`.
+- **Warm cache on failed publish:** Even when `POST /notes/publish` bounces back HTTP `422`, newly resolved oracle answers from that attempt are still persisted in `oracle_cache` so the agent's tightened retry reuses verified sub-claims.
+- **Unchecked notes never leak into `about`:** Notes without a row in `checks` are listed under `unchecked_note_ids` and contribute zero claims to `claims`.
+
+<!--
+```brief
+(claim "In src/mcp.ts, publish and put_witness write content to env.BLOBS via putContentAddressedBlob before sending metadata to GroundedDomainDO"
+  (witness "../../src/mcp.ts"))
+
+(claim "POST /notes/publish writes newly resolved oracle answers to SQLite oracle_cache before checking whether report.verdict is true"
+  (witness "../../src/domain-do.ts"))
+```
+-->
+
+## Gotchas & boundaries
+
+- Non-`POST` requests to `/mcp` or `/domains/:space/mcp` return HTTP `405 Method Not Allowed` with `Allow: POST`.
+- Invalid JSON or malformed JSON-RPC 2.0 requests return standard JSON-RPC error codes (`-32700`, `-32600`, `-32601`, `-32602`).
+
+<!--
+```brief
+(claim "handleMcpRequest rejects non-POST requests with HTTP 405 and Allow POST"
+  (witness "../../src/mcp.ts"))
+```
+-->

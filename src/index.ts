@@ -1,6 +1,7 @@
 import { putContentAddressedBlob } from "./blobs";
 import { GroundedDomainDO } from "./domain-do";
 import type { Env, WorkerExports } from "./env";
+import { handleMcpRequest } from "./mcp";
 import { runJevSmokeTest } from "./smoke";
 import { getEngineInfo } from "./wasm";
 
@@ -72,6 +73,49 @@ async function handleWorkerPutNote(
         r2_key: stored.r2_key,
         content_sha256: stored.content_sha256,
         is_markdown: isMarkdown,
+        deduplicated: stored.deduplicated,
+      }),
+    }),
+  );
+}
+
+async function handleWorkerPublishNote(
+  request: Request,
+  env: Env,
+  stub: DurableObjectStub<GroundedDomainDO>,
+): Promise<Response> {
+  const body = (await request.json()) as {
+    id?: string;
+    path?: string;
+    source?: string;
+    is_markdown?: boolean;
+    model?: string;
+  };
+  if (!body.id || typeof body.source !== "string") {
+    return Response.json({ error: "`id` and `source` are required" }, { status: 400 });
+  }
+  const notePath = body.path ?? body.id;
+  const isMarkdown = body.is_markdown ?? notePath.endsWith(".md");
+  const bytes = new TextEncoder().encode(body.source);
+  const stored = await putContentAddressedBlob(
+    env.BLOBS,
+    bytes,
+    isMarkdown ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8",
+  );
+
+  const publishUrl = new URL(request.url);
+  publishUrl.pathname = "/notes/publish";
+  return stub.fetch(
+    new Request(publishUrl.toString(), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        id: body.id,
+        path: notePath,
+        r2_key: stored.r2_key,
+        content_sha256: stored.content_sha256,
+        is_markdown: isMarkdown,
+        model: body.model,
         deduplicated: stored.deduplicated,
       }),
     }),
@@ -211,6 +255,10 @@ export default {
       return authError;
     }
 
+    if (url.pathname === "/mcp") {
+      return await handleMcpRequest(request, env, ctx);
+    }
+
     if (url.pathname === "/smoke/jev" && (request.method === "GET" || request.method === "POST")) {
       const body =
         request.method === "POST"
@@ -250,12 +298,19 @@ export default {
     if (match) {
       const space = decodeURIComponent(match[1]);
       const subpath = match[2] || "/status";
+      if (subpath === "/mcp") {
+        return await handleMcpRequest(request, env, ctx, space);
+      }
+
       const domainNs = getDomainNamespace(ctx);
       const id = domainNs.idFromName(space);
       const stub = domainNs.get(id);
 
       if (request.method === "PUT" && subpath === "/notes") {
         return await handleWorkerPutNote(request, env, stub);
+      }
+      if (request.method === "POST" && subpath === "/publish") {
+        return await handleWorkerPublishNote(request, env, stub);
       }
       if (request.method === "PUT" && subpath === "/witnesses") {
         return await handleWorkerPutWitness(request, env, stub);
@@ -279,7 +334,12 @@ export default {
         routes: [
           "GET /health",
           "POST /smoke/jev",
+          "POST /mcp",
+          "POST /domains/:space/mcp",
           "GET /domains/:space/status",
+          "POST /domains/:space/publish",
+          "GET /domains/:space/about?uri=...&prefix=...",
+          "POST /domains/:space/recheck",
           "PUT /domains/:space/notes",
           "POST /domains/:space/notes/commit",
           "GET /domains/:space/notes?uri=...&prefix=...",

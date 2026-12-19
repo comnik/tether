@@ -49,7 +49,7 @@ npm run smoke:jev
 To lock down all endpoints (except `GET /health`) with a bearer token in production:
 
 ```bash
-npx cf workers secrets put AUTH_TOKEN
+npx cf workers secrets update AUTH_TOKEN --worker tether --type secret_text --text "<your-token>"
 ```
 
 See [briefs/api/README.md](./briefs/api/README.md) for the grounded v1 API feature map and [briefs/architecture/architecture.brief](./briefs/architecture/architecture.brief) for verified architectural invariants.

@@ -38,7 +38,7 @@
 (claim "Requests to /domains/:space/* dispatch to GroundedDomainDO via ctx.exports.GroundedDomainDO.idFromName(space)"
   (witness "../../src/index.ts"))
 
-(claim "GroundedDomainDO handles note commits exclusively at POST /notes/commit"
+(claim "GroundedDomainDO handles note commits at POST /notes/commit and check-gated publishes at POST /notes/publish"
   (witness "../../src/domain-do.ts"))
 ```
 -->
