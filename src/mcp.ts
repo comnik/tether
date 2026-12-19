@@ -1,6 +1,11 @@
 import { putContentAddressedBlob } from "./blobs";
 import type { GroundedDomainDO } from "./domain-do";
 import type { Env, WorkerExports } from "./env";
+import {
+  ensureUrlWitnesses,
+  extractCitedUrls,
+  refreshTrackedUrlWitnesses,
+} from "./fetch-witness";
 import { BUNDLED_SKILLS, findSkill, findSkillByUri } from "./skills";
 
 interface JsonRpcRequest {
@@ -25,7 +30,7 @@ Every note stored in tether is a \`.brief\` (or Markdown with \`\`\`brief fences
 
 ### Core workflow
 1. **Check what is already known:** Call \`about(uri)\` or \`about(prefix)\` (or \`list_notes\` / \`list_witnesses\`) before exploring from scratch.
-2. **Upload evidence:** Before citing a file in a brief, ingest it with \`put_witness(uri, content)\` using the exact relative path/URI your brief will cite.
+2. **Provide evidence (or cite URLs directly):** Public \`https://\` URLs and GitHub blob URLs (\`https://github.com/owner/repo/blob/ref/path\`) cited in \`(witness "https://...")\` are fetched automatically into content-addressed R2 on \`publish\`. For local/private files not reachable over HTTPS, ingest them first with \`put_witness(uri, content)\`.
 3. **Publish (verify-then-index):** Call \`publish(id, source, path?)\`.
    - If all claims verify (\`verdict: "true"\`), the note and its bi-directional witness edges are indexed.
    - If any claim fails (\`isError: true\`, HTTP 422), nothing is indexed and the structured \`failures\` trace is returned — tighten or decompose the failing claims (or record uncheckable premises as \`(assume ...)\`) and retry. Resolved sub-claims are cached in \`oracle_cache\` so retries are cheap.
@@ -93,7 +98,7 @@ function toolDefinitions(defaultSpace?: string) {
     {
       name: "publish",
       description:
-        'Verify and publish a grounded .brief or Markdown note. Ingest cited files first via put_witness. If any claim fails, nothing is indexed and the structured failure trace is returned so you can tighten claims and retry. Example .brief:\n(assume "External SLA < 10s")\n(claim "Server listens on port 8787" (witness "src/server.ts"))\n(Call read_skill("brief-language") for full syntax; never use backticks in readings.)',
+        'Verify and publish a grounded .brief or Markdown note. Public https:// and GitHub blob URLs in (witness "https://...") are auto-fetched; for local files call put_witness first. If any claim fails, nothing is indexed and the structured failure trace is returned so you can tighten claims and retry. Example .brief:\n(assume "External SLA < 10s")\n(claim "Server listens on port 8787" (witness "https://github.com/org/repo/blob/main/src/server.ts"))\n(Call read_skill("brief-language") for full syntax; never use backticks in readings.)',
       inputSchema: {
         type: "object",
         properties: {
@@ -102,6 +107,7 @@ function toolDefinitions(defaultSpace?: string) {
           source: { type: "string", description: "Raw .brief or Markdown (with brief fences) content." },
           path: { type: "string", description: "Optional logical path (e.g. briefs/auth.brief)." },
           is_markdown: { type: "boolean", description: "Treat source as Markdown containing brief fences." },
+          refresh: { type: "boolean", description: "Force conditional If-None-Match refresh on cited https:// witnesses." },
           model: { type: "string", description: "Optional Workers AI Jev model id override." },
         },
         required: [...reqSpace, "id", "source"],
@@ -136,6 +142,7 @@ function toolDefinitions(defaultSpace?: string) {
           },
           witness_uri: { type: "string", description: "Recheck notes citing this exact witness URI." },
           witness_prefix: { type: "string", description: "Recheck notes citing witnesses under this prefix." },
+          refresh: { type: "boolean", description: "Refresh tracked https:// witnesses via If-None-Match before rechecking (default true)." },
           model: { type: "string", description: "Optional Workers AI Jev model id override." },
         },
         required: [...reqSpace],
@@ -262,6 +269,10 @@ async function callTool(
     const notePath = typeof args.path === "string" ? args.path : id;
     const isMarkdown =
       typeof args.is_markdown === "boolean" ? args.is_markdown : notePath.endsWith(".md");
+    const citedUrls = extractCitedUrls(source);
+    if (citedUrls.length > 0) {
+      await ensureUrlWitnesses(citedUrls, env, stub, { refresh: Boolean(args.refresh) });
+    }
     const stored = await putContentAddressedBlob(
       env.BLOBS,
       new TextEncoder().encode(source),
@@ -301,6 +312,13 @@ async function callTool(
   }
 
   if (name === "recheck") {
+    const shouldRefresh = args.refresh !== false;
+    if (shouldRefresh) {
+      await refreshTrackedUrlWitnesses(env, stub, {
+        witness_uri: typeof args.witness_uri === "string" ? args.witness_uri : undefined,
+        witness_prefix: typeof args.witness_prefix === "string" ? args.witness_prefix : undefined,
+      });
+    }
     const resp = await stub.fetch(
       new Request("https://tether.internal/recheck", {
         method: "POST",

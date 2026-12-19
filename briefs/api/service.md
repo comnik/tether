@@ -6,7 +6,8 @@
 - **Live Workers AI smoke test:** Runs an end-to-end verification pass through `WasmCheckSession` → `JevBatcher` → `env.AI.run("typesafe/jev", ...)` → `JevBatch::parse_response` → `Prepared::settle`, covering both multi-brief text claim deduplication/batching and an optional 280×280 PNG image witness.
 - **Route discovery fallback:** Unknown paths return HTTP `404` with the list of supported routes.
 
-- **Optional bearer authentication:** When the `AUTH_TOKEN` secret is set, every route except `GET /health` requires `Authorization: Bearer <AUTH_TOKEN>` (returning HTTP `401` JSON on mismatch). `GET /health` reports `auth_enabled`.
+- **Minimal read-only web UI:** `GET /`, `GET /ui`, and `GET /ui/:space` serve a lightweight HTML viewer (`src/ui.ts`) for browsing verified claims, explicit assumptions, notes, witnesses, and drifted links.
+- **Optional bearer authentication:** When the `AUTH_TOKEN` secret is set, API routes other than `GET /health`, the static UI shell (`GET /`, `GET /ui`, `GET /ui/:space`), and HMAC-authenticated GitHub webhooks require `Authorization: Bearer <AUTH_TOKEN>` (returning HTTP `401` JSON on mismatch). `GET /health` reports `auth_enabled`.
 
 <!--
 ```brief
@@ -15,7 +16,10 @@
 (claim "GET /health returns HTTP 200 JSON containing ok true, service tether, auth_enabled, and engine info from getEngineInfo"
   (witness "../../src/index.ts"))
 
-(claim "When env.AUTH_TOKEN is set, src/index.ts checks Authorization Bearer using timingSafeEqual on all routes except GET /health and returns HTTP 401 JSON on failure"
+(claim "GET /, GET /ui, and GET /ui/:space serve the HTML web view from renderWebUi without requiring AUTH_TOKEN"
+  (witness "../../src/index.ts" "../../src/ui.ts"))
+
+(claim "When env.AUTH_TOKEN is set, src/index.ts checks Authorization Bearer using timingSafeEqual on protected API routes and returns HTTP 401 JSON on failure"
   (witness "../../src/index.ts"))
 
 (claim "engine_info returns JSON with default_model, question_budget, and default_body_bytes"

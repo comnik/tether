@@ -1,8 +1,15 @@
 import { putContentAddressedBlob } from "./blobs";
 import { GroundedDomainDO } from "./domain-do";
 import type { Env, WorkerExports } from "./env";
+import {
+  ensureUrlWitnesses,
+  extractCitedUrls,
+  refreshTrackedUrlWitnesses,
+} from "./fetch-witness";
+import { handleGitHubWebhook } from "./github-webhook";
 import { handleMcpRequest } from "./mcp";
 import { runJevSmokeTest } from "./smoke";
+import { renderWebUi } from "./ui";
 import { getEngineInfo } from "./wasm";
 
 export { GroundedDomainDO };
@@ -90,12 +97,21 @@ async function handleWorkerPublishNote(
     source?: string;
     is_markdown?: boolean;
     model?: string;
+    refresh?: boolean;
   };
   if (!body.id || typeof body.source !== "string") {
     return Response.json({ error: "`id` and `source` are required" }, { status: 400 });
   }
   const notePath = body.path ?? body.id;
   const isMarkdown = body.is_markdown ?? notePath.endsWith(".md");
+
+  // Auto-fetch any cited https:// or GitHub witness URLs in the stateless Worker
+  // so URL witnesses work with zero prior put_witness calls and zero blob bytes in the DO.
+  const citedUrls = extractCitedUrls(body.source);
+  if (citedUrls.length > 0) {
+    await ensureUrlWitnesses(citedUrls, env, stub, { refresh: Boolean(body.refresh) });
+  }
+
   const bytes = new TextEncoder().encode(body.source);
   const stored = await putContentAddressedBlob(
     env.BLOBS,
@@ -117,6 +133,41 @@ async function handleWorkerPublishNote(
         is_markdown: isMarkdown,
         model: body.model,
         deduplicated: stored.deduplicated,
+      }),
+    }),
+  );
+}
+
+async function handleWorkerRecheck(
+  request: Request,
+  env: Env,
+  stub: DurableObjectStub<GroundedDomainDO>,
+): Promise<Response> {
+  const body = (await request.json().catch(() => ({}))) as {
+    note_ids?: string[];
+    witness_uri?: string;
+    witness_prefix?: string;
+    model?: string;
+    refresh?: boolean;
+  };
+  const shouldRefresh = body.refresh ?? true;
+  if (shouldRefresh) {
+    await refreshTrackedUrlWitnesses(env, stub, {
+      witness_uri: body.witness_uri,
+      witness_prefix: body.witness_prefix,
+    });
+  }
+  const recheckUrl = new URL(request.url);
+  recheckUrl.pathname = "/recheck";
+  return stub.fetch(
+    new Request(recheckUrl.toString(), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        note_ids: body.note_ids,
+        witness_uri: body.witness_uri,
+        witness_prefix: body.witness_prefix,
+        model: body.model,
       }),
     }),
   );
@@ -250,6 +301,28 @@ export default {
       });
     }
 
+    if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/ui")) {
+      return renderWebUi(url.searchParams.get("space") ?? "demo");
+    }
+
+    const uiMatch = request.method === "GET" ? url.pathname.match(/^\/ui\/([^/]+)\/?$/) : null;
+    if (uiMatch) {
+      return renderWebUi(decodeURIComponent(uiMatch[1]));
+    }
+
+    // GitHub push webhooks authenticate via X-Hub-Signature-256 when GITHUB_WEBHOOK_SECRET is set.
+    const ghWebhookMatch = url.pathname.match(/^\/domains\/([^/]+)\/webhooks\/github$/);
+    if (ghWebhookMatch) {
+      if (!env.GITHUB_WEBHOOK_SECRET) {
+        const authError = checkBearerAuth(request, env);
+        if (authError) return authError;
+      }
+      const space = decodeURIComponent(ghWebhookMatch[1]);
+      const domainNs = getDomainNamespace(ctx);
+      const stub = domainNs.get(domainNs.idFromName(space));
+      return await handleGitHubWebhook(request, env, stub);
+    }
+
     const authError = checkBearerAuth(request, env);
     if (authError) {
       return authError;
@@ -312,6 +385,9 @@ export default {
       if (request.method === "POST" && subpath === "/publish") {
         return await handleWorkerPublishNote(request, env, stub);
       }
+      if (request.method === "POST" && subpath === "/recheck") {
+        return await handleWorkerRecheck(request, env, stub);
+      }
       if (request.method === "PUT" && subpath === "/witnesses") {
         return await handleWorkerPutWitness(request, env, stub);
       }
@@ -332,6 +408,8 @@ export default {
       {
         service: "tether",
         routes: [
+          "GET /",
+          "GET /ui/:space",
           "GET /health",
           "POST /smoke/jev",
           "POST /mcp",
@@ -340,6 +418,7 @@ export default {
           "POST /domains/:space/publish",
           "GET /domains/:space/about?uri=...&prefix=...",
           "POST /domains/:space/recheck",
+          "POST /domains/:space/webhooks/github",
           "PUT /domains/:space/notes",
           "POST /domains/:space/notes/commit",
           "GET /domains/:space/notes?uri=...&prefix=...",

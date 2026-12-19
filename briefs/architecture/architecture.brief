@@ -31,7 +31,7 @@
     (witness "../../cloudflare.config.ts"))
   (claim "cloudflare.config.ts declares GroundedDomainDO as a Durable Object export with sqlite storage"
     (witness "../../cloudflare.config.ts"))
-  (claim "Env types AI, BLOBS, and optional AUTH_TOKEN, and WorkerExports types GroundedDomainDO in TypeScript"
+  (claim "Env types AI, BLOBS, and optional AUTH_TOKEN, GITHUB_TOKEN, and GITHUB_WEBHOOK_SECRET, and WorkerExports types GroundedDomainDO in TypeScript"
     (witness "../../src/env.ts"))
 
   (claim "The Worker runtime combines a remote Workers AI binding, an R2 bucket, and a SQLite-backed Durable Object"
@@ -43,7 +43,7 @@
 (detail
   (claim "GET /health returns service health, auth_enabled status, and engine metadata from getEngineInfo without requiring AUTH_TOKEN"
     (witness "../../src/index.ts"))
-  (claim "When env.AUTH_TOKEN is configured, src/index.ts requires a matching Authorization Bearer token on every route other than GET /health and returns HTTP 401 JSON on mismatch"
+  (claim "When env.AUTH_TOKEN is configured, src/index.ts checks Authorization Bearer on protected routes (after /health, static UI shell routes, and HMAC-verified GitHub webhooks) and returns HTTP 401 JSON on mismatch"
     (witness "../../src/index.ts"))
   (claim "GET or POST /smoke/jev dispatches to runJevSmokeTest and catches errors as HTTP 500 JSON"
     (witness "../../src/index.ts"))
