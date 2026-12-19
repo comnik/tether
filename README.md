@@ -46,11 +46,13 @@ To enable `typesafe/jev-1.14.0`, configure either **AI Gateway Unified Billing**
 npm run smoke:jev
 ```
 
-To lock down all endpoints (except `GET /health`) with a bearer token in production:
+To lock down all endpoints (except `GET /health` and the static web UI shell) with a bearer token in production:
 
 ```bash
 npx cf workers secrets update AUTH_TOKEN --worker tether --type secret_text --text "<your-token>"
 ```
+
+> **Note for Python / scripted clients on `*.workers.dev`:** Cloudflare's default Browser Integrity Check on `*.workers.dev` rejects requests with the default `Python-urllib/...` `User-Agent` (HTTP `403`, error `1010`) before they reach the Worker. Set an explicit `User-Agent` header (e.g. `User-Agent: tether-client/0.1`), use `httpx`/`requests`, or bind a custom domain in Cloudflare with Browser Integrity Check disabled for `/mcp` and `/domains/*`.
 
 See [briefs/api/README.md](./briefs/api/README.md) for the grounded v1 API feature map and [briefs/architecture/architecture.brief](./briefs/architecture/architecture.brief) for verified architectural invariants.
 

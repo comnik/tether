@@ -29,7 +29,7 @@ function buildInstructions(defaultSpace?: string): string {
 Every note stored in tether is a \`.brief\` (or Markdown with \`\`\`brief fences) whose claims are machine-checked against cited witness files. Notes that pass verification are indexed bi-directionally so any agent can later query \`about(uri)\` and receive only currently-verified claims and explicit \`(assume ...)\` statements.
 
 ### Core workflow
-1. **Check what is already known:** Call \`about(uri)\` or \`about(prefix)\` (or \`list_notes\` / \`list_witnesses\`) before exploring from scratch.
+1. **Check what is already known:** Call \`about(uri)\` or \`about(prefix)\` (or \`list_notes\`, \`get_note(id)\` for full source, or \`list_witnesses\`) before exploring from scratch.
 2. **Provide evidence (or cite URLs directly):** Public \`https://\` URLs and GitHub blob URLs (\`https://github.com/owner/repo/blob/ref/path\`) cited in \`(witness "https://...")\` are fetched automatically into content-addressed R2 on \`publish\`. For local/private files not reachable over HTTPS, ingest them first with \`put_witness(uri, content)\`.
 3. **Publish (verify-then-index):** Call \`publish(id, source, path?)\`.
    - If all claims verify (\`verdict: "true"\`), the note and its bi-directional witness edges are indexed.
@@ -179,6 +179,27 @@ function toolDefinitions(defaultSpace?: string) {
       },
     },
     {
+      name: "get_note",
+      description:
+        "Read a note's metadata, cited witness edges, latest check summary, and full raw .brief or Markdown source (and optionally the full verification report).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          space: spaceProp,
+          id: { type: "string", description: "Note ID to read." },
+          include_source: {
+            type: "boolean",
+            description: "Include the full raw note source from R2 (default true).",
+          },
+          include_report: {
+            type: "boolean",
+            description: "Include the full latest verification report JSON (default false).",
+          },
+        },
+        required: [...reqSpace, "id"],
+      },
+    },
+    {
       name: "list_witnesses",
       description: "List witness URIs stored in the space, optionally filtered by path prefix.",
       inputSchema: {
@@ -248,7 +269,21 @@ async function callTool(
     return { content: [{ type: "text", text }] };
   }
 
-  const space = (typeof args.space === "string" && args.space.trim()) || defaultSpace;
+  const requestedSpace = typeof args.space === "string" ? args.space.trim() : "";
+  if (defaultSpace && requestedSpace && requestedSpace !== defaultSpace) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            error: `this endpoint is pinned to space "${defaultSpace}"`,
+          }),
+        },
+      ],
+    };
+  }
+  const space = defaultSpace ?? requestedSpace;
   if (!space) {
     return {
       isError: true,
@@ -378,6 +413,28 @@ async function callTool(
     const u = new URL("https://tether.internal/notes");
     if (typeof args.uri === "string" && args.uri) u.searchParams.set("uri", args.uri);
     if (typeof args.prefix === "string" && args.prefix) u.searchParams.set("prefix", args.prefix);
+    const resp = await stub.fetch(new Request(u.toString(), { method: "GET" }));
+    return {
+      isError: !resp.ok,
+      content: [{ type: "text", text: await resp.text() }],
+    };
+  }
+
+  if (name === "get_note") {
+    const id = args.id;
+    if (typeof id !== "string" || !id) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: JSON.stringify({ error: "`id` is required" }) }],
+      };
+    }
+    const includes: string[] = [];
+    if (args.include_source !== false) includes.push("source");
+    if (args.include_report === true) includes.push("report");
+    const u = new URL(`https://tether.internal/notes/${encodeURIComponent(id)}`);
+    if (includes.length > 0) {
+      u.searchParams.set("include", includes.join(","));
+    }
     const resp = await stub.fetch(new Request(u.toString(), { method: "GET" }));
     return {
       isError: !resp.ok,
