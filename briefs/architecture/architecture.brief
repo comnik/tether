@@ -15,6 +15,7 @@
 (name autoground)
 (name inspect_brief)
 (name putContentAddressedBlob)
+(name handleMcpRequest)
 
 ;; ── Explicit Cross-Repo Assumption ───────────────────────────────────────────
 
@@ -145,7 +146,29 @@
       "GroundedDomainDO exposes no HTTP route that accepts raw note source or witness payload bytes, handling ingestion exclusively via POST /notes/commit, POST /notes/publish, and POST /witnesses/commit"
       "POST /witnesses/commit checks blob existence with BLOBS.head without reading witness bytes and upserts the witnesses table")))
 
-;; ── 4. GroundedDomainDO Storage & Bi-Directional Index ───────────────────────
+;; ── 4. Invariant: Domain Spaces Are Isolated ─────────────────────────────────
+
+(detail
+  (claim "src/index.ts routes /domains/:space requests to GroundedDomainDO via idFromName(space) and exposes no route to list spaces"
+    (witness "../../src/index.ts"))
+  (claim "src/mcp.ts resolves GroundedDomainDO via idFromName(space) and exposes no tool, resource, or prompt to list spaces"
+    (witness "../../src/mcp.ts"))
+  (claim "When handleMcpRequest is invoked with defaultSpace, tool calls passing a different space argument are rejected with isError true"
+    (witness "../../src/mcp.ts"))
+  (claim "GroundedDomainDO stores notes, edges, witnesses, checks, and oracle_cache in its own per-instance SQLite storage via ctx.storage.sql"
+    (witness "../../src/domain-do.ts"))
+  (claim "GET /domains/:space/witnesses with include=blob resolves the witness r2_key from that space's GroundedDomainDO before reading env.BLOBS"
+    (witness "../../src/index.ts"))
+
+  (claim "Domain spaces are isolated from one another: each space has its own SQLite Durable Object, spaces cannot be enumerated via HTTP or MCP, and space-scoped MCP endpoints reject cross-space tool calls"
+    (and
+      "src/index.ts routes /domains/:space requests to GroundedDomainDO via idFromName(space) and exposes no route to list spaces"
+      "src/mcp.ts resolves GroundedDomainDO via idFromName(space) and exposes no tool, resource, or prompt to list spaces"
+      "When handleMcpRequest is invoked with defaultSpace, tool calls passing a different space argument are rejected with isError true"
+      "GroundedDomainDO stores notes, edges, witnesses, checks, and oracle_cache in its own per-instance SQLite storage via ctx.storage.sql"
+      "GET /domains/:space/witnesses with include=blob resolves the witness r2_key from that space's GroundedDomainDO before reading env.BLOBS")))
+
+;; ── 5. GroundedDomainDO Storage & Bi-Directional Index ───────────────────────
 
 (detail
   (claim "GroundedDomainDO initializes its SQLite schema inside ctx.blockConcurrencyWhile in its constructor"
@@ -178,7 +201,7 @@
       "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or otherwise lists all notes"
       "POST /check queries edges by note_id to discover cited witness URIs for the selected notes")))
 
-;; ── 5. Verification Lifecycle & Oracle Integration ───────────────────────────
+;; ── 6. Verification Lifecycle & Oracle Integration ───────────────────────────
 
 (detail
   (claim "POST /check selects target notes by non-empty note_ids, else by witness_uri, else by witness_prefix, else all notes, returning early when none match"
