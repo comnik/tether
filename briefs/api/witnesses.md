@@ -1,0 +1,79 @@
+# Witness Store
+
+## Sub-features
+
+- **Content-addressed witness ingestion (`PUT /domains/:space/witnesses`):** Accepts UTF-8 text, base64-encoded binary (e.g. PNG/JPEG images), or raw binary bodies, stores them under `sha256/<digest>` in R2 via the stateless Worker, and commits metadata (`uri`, `r2_key`, `etag`, `content_sha256`, `byte_length`, `content_type`) to DO SQLite.
+- **Witness lookup & streaming (`GET /domains/:space/witnesses` — *planned v1*):** Lists tracked witnesses (optionally filtered by `?prefix=`) or fetches a single witness by `?uri=<exact>` along with citing notes; `?include=blob` streams raw bytes directly from R2 in the stateless Worker without passing bytes through the DO.
+- **Witness deletion (`DELETE /domains/:space/witnesses?uri=...` — *planned v1*):** Removes a deleted file or URI from the `witnesses` table so citing notes report `missing_file` drift on the next check.
+
+<!--
+```brief
+(ns tether.api.witnesses)
+
+(claim "PUT /domains/:space/witnesses in src/index.ts accepts JSON content or content_base64 or raw binary with a uri query parameter, writes bytes to env.BLOBS via putContentAddressedBlob, and sends metadata without content to POST /witnesses/commit on the DO"
+  (witness "../../src/index.ts"))
+
+(claim "GET /domains/:space/witnesses lists tracked witnesses with optional prefix filtering or fetches a single witness by exact uri query parameter"
+  (witness "../../src/index.ts" "../../src/domain-do.ts"))
+
+(claim "GET /domains/:space/witnesses?uri=...&include=blob streams witness bytes directly from R2 in the stateless Worker without flowing blob bytes through GroundedDomainDO"
+  (witness "../../src/index.ts" "../../src/domain-do.ts"))
+
+(claim "DELETE /domains/:space/witnesses?uri=... removes the witness row from the witnesses table in GroundedDomainDO"
+  (witness "../../src/index.ts" "../../src/domain-do.ts"))
+```
+-->
+
+## How to reach it
+
+- `PUT /domains/:space/witnesses`
+  - JSON (`content-type: application/json`): `{ uri, content?, content_base64?, etag?, content_type? }`
+  - Binary (any other `content-type`): raw body with `?uri=<witness-uri>` and optional `ETag` header
+- `GET /domains/:space/witnesses` *(planned v1; `?prefix=`, `?uri=`, `?include=blob`)*
+- `DELETE /domains/:space/witnesses?uri=<witness-uri>` *(planned v1)*
+- Internal DO commit boundary: `POST /witnesses/commit` with `{ uri, r2_key, content_sha256, byte_length?, content_type?, etag?, deduplicated? }`
+
+<!--
+```brief
+(claim "GroundedDomainDO handles witness commits exclusively at POST /witnesses/commit"
+  (witness "../../src/domain-do.ts"))
+
+(claim "For non-JSON uploads to PUT /domains/:space/witnesses, src/index.ts requires a uri query parameter and reads the raw body via request.arrayBuffer"
+  (witness "../../src/index.ts"))
+```
+-->
+
+## Behavior & invariants
+
+- **Deduplicated R2 writes outside the DO:** `putContentAddressedBlob` checks `bucket.head("sha256/<digest>")` first and skips `bucket.put` on a hit, returning `deduplicated: true`.
+- **Zero witness bytes in DO on ingest:** `POST /witnesses/commit` validates `r2_key === "sha256/<content_sha256>"` and verifies existence using `BLOBS.head(r2_key)` — it never reads witness bytes during ingestion.
+- **Metadata fallbacks:** If `byte_length`, `content_type`, or `etag` are omitted on `POST /witnesses/commit`, the DO falls back to `head.size`, `head.httpMetadata?.contentType`, and `head.httpEtag`.
+
+<!--
+```brief
+(claim "putContentAddressedBlob hashes bytes with SHA-256, checks bucket.head, and skips bucket.put when the object already exists"
+  (witness "../../src/blobs.ts"))
+
+(claim "POST /witnesses/commit verifies blob existence via BLOBS.head without reading blob bytes, enforces r2_key matching sha256/<content_sha256>, and upserts the witnesses table"
+  (witness "../../src/domain-do.ts"))
+
+(claim "POST /witnesses/commit falls back to R2 head metadata for byte_length, content_type, and etag when not supplied in the commit body"
+  (witness "../../src/domain-do.ts"))
+```
+-->
+
+## Gotchas & boundaries
+
+- Because witness URIs contain slashes (such as `src/auth/jwt.ts` or external URLs), witness endpoints take `uri` in the JSON body or as a query parameter (`?uri=...`) rather than a URL path segment.
+- `POST /witnesses/commit` returns HTTP `404` if the referenced `sha256/<digest>` blob does not exist in `BLOBS`.
+- Overwriting a witness URI updates the `witnesses` pointer in SQLite without deleting the previous immutable R2 blob.
+
+<!--
+```brief
+(claim "POST /witnesses/commit returns HTTP 404 when the referenced r2_key does not exist in BLOBS"
+  (witness "../../src/domain-do.ts"))
+
+(claim "Updating an existing witness URI in POST /witnesses/commit updates the witnesses row via ON CONFLICT(uri) DO UPDATE without deleting prior R2 objects"
+  (witness "../../src/domain-do.ts"))
+```
+-->

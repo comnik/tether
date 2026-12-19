@@ -1,0 +1,226 @@
+(ns tether.architecture)
+
+;; ── Core Identifiers ─────────────────────────────────────────────────────────
+
+(name AI)
+(name BLOBS)
+(name DOMAIN_DO)
+(name GroundedDomainDO)
+(name CheckSession)
+(name WasmCheckSession)
+(name CachingOracle)
+(name JevBatcher)
+(name MemoryUniverse)
+(name runJevBatch)
+(name runJevSmokeTest)
+(name autoground)
+(name inspect_brief)
+(name putContentAddressedBlob)
+
+;; ── Explicit Cross-Repo Assumption ───────────────────────────────────────────
+
+(assume "autoground compiled with default-features disabled has no filesystem or network IO")
+
+;; ── 1. Runtime Topology & Cloudflare Bindings ────────────────────────────────
+
+(detail
+  (claim "wrangler.toml configures the Worker entry point as src/index.ts"
+    (witness "../../wrangler.toml"))
+  (claim "wrangler.toml binds AI as a remote Workers AI binding"
+    (witness "../../wrangler.toml"))
+  (claim "wrangler.toml binds BLOBS to the R2 bucket tether-blobs"
+    (witness "../../wrangler.toml"))
+  (claim "wrangler.toml binds DOMAIN_DO to the Durable Object class GroundedDomainDO"
+    (witness "../../wrangler.toml"))
+  (claim "wrangler.toml enables SQLite storage for GroundedDomainDO via new_sqlite_classes"
+    (witness "../../wrangler.toml"))
+  (claim "Env types AI, BLOBS, and DOMAIN_DO in TypeScript"
+    (witness "../../src/env.ts"))
+
+  (claim "The Worker runtime combines a remote Workers AI binding, an R2 bucket, and a SQLite-backed Durable Object"
+    (and
+      "wrangler.toml binds AI as a remote Workers AI binding"
+      "wrangler.toml binds BLOBS to the R2 bucket tether-blobs"
+      "wrangler.toml binds DOMAIN_DO to the Durable Object class GroundedDomainDO"
+      "wrangler.toml enables SQLite storage for GroundedDomainDO via new_sqlite_classes")))
+
+(detail
+  (claim "GET /health returns service health and engine metadata from getEngineInfo"
+    (witness "../../src/index.ts"))
+  (claim "GET or POST /smoke/jev dispatches to runJevSmokeTest and catches errors as HTTP 500 JSON"
+    (witness "../../src/index.ts"))
+  (claim "Requests matching /domains/:space target a GroundedDomainDO instance keyed by idFromName(space)"
+    (witness "../../src/index.ts"))
+  (claim "Requests to /domains/:space without a subpath default to forwarding /status"
+    (witness "../../src/index.ts"))
+  (claim "Unmatched routes return HTTP 404 with the list of supported routes"
+    (witness "../../src/index.ts"))
+
+  (claim "The Worker router isolates each domain space into its own GroundedDomainDO instance while exposing health and smoke endpoints"
+    (and
+      "GET /health returns service health and engine metadata from getEngineInfo"
+      "GET or POST /smoke/jev dispatches to runJevSmokeTest and catches errors as HTTP 500 JSON"
+      "Requests matching /domains/:space target a GroundedDomainDO instance keyed by idFromName(space)")))
+
+;; ── 2. IO-Free autoground WASM Core & JS Bridge ──────────────────────────────
+
+(detail
+  (claim "wasm/Cargo.toml defines tether-wasm depending on autoground via a local path with default-features disabled"
+    (witness "../../wasm/Cargo.toml"))
+  (claim "scripts/build-wasm.sh compiles tether-wasm for wasm32-unknown-unknown and runs wasm-bindgen with target web into src/wasm-pkg"
+    (witness "../../scripts/build-wasm.sh"))
+  (claim "src/wasm.ts imports tether_wasm_bg.wasm and tether_wasm.js from src/wasm-pkg and initializes the module synchronously once via initSync"
+    (witness "../../src/wasm.ts"))
+  (claim "src/index.ts and src/domain-do.ts call into src/wasm.ts for engine metadata, brief inspection, and check sessions"
+    (witness "../../src/index.ts" "../../src/domain-do.ts"))
+
+  (claim "The Worker invokes autoground compiled without filesystem or network IO via a synchronously initialized wasm-bindgen module"
+    (and
+      "wrangler.toml configures the Worker entry point as src/index.ts"
+      "autoground compiled with default-features disabled has no filesystem or network IO"
+      "wasm/Cargo.toml defines tether-wasm depending on autoground via a local path with default-features disabled"
+      "scripts/build-wasm.sh compiles tether-wasm for wasm32-unknown-unknown and runs wasm-bindgen with target web into src/wasm-pkg"
+      "src/wasm.ts imports tether_wasm_bg.wasm and tether_wasm.js from src/wasm-pkg and initializes the module synchronously once via initSync"
+      "src/index.ts and src/domain-do.ts call into src/wasm.ts for engine metadata, brief inspection, and check sessions")))
+
+(detail
+  (claim "inspect_brief extracts Markdown brief blocks when is_markdown is true and compiles or links the brief without running oracle checks"
+    (witness "../../wasm/src/lib.rs"))
+  (claim "CheckSession owns a MemoryUniverse, a list of Loaded namespaces, and a CachingOracle wrapping JevBatcher"
+    (witness "../../wasm/src/lib.rs"))
+  (claim "CheckSession::submit_brief compiles or links a brief with optional bindings and enqueues its tickets via submit_in_universe"
+    (witness "../../wasm/src/lib.rs"))
+  (claim "CheckSession::pending_digests returns hex-encoded SHA-256 digests for unresolved tickets before batching"
+    (witness "../../wasm/src/lib.rs"))
+  (claim "CheckSession::resolve_cached resolves pending tickets matching a hex digest from a cached answer JSON"
+    (witness "../../wasm/src/lib.rs"))
+  (claim "CheckSession::drain_batches drains unresolved questions into JevBatch records exposing body, has_images, headers, and question metadata"
+    (witness "../../wasm/src/lib.rs"))
+  (claim "CheckSession::accept_response parses a Jev response with JevBatch::parse_response, updates JevBatcher, and returns resolved digest-answer pairs"
+    (witness "../../wasm/src/lib.rs"))
+  (claim "CheckSession::settle waits on all submitted brief tickets and renders each brief with report_json::check_report"
+    (witness "../../wasm/src/lib.rs"))
+  (claim "CheckSession::settle removes the trace field from each rendered report object"
+    (witness "../../wasm/src/lib.rs"))
+  (claim "WasmCheckSession wraps CheckSession with typed JSON serialization and a free method"
+    (witness "../../src/wasm.ts"))
+
+  (claim "CheckSession separates brief compilation, cache lookup, batch creation, response ingestion, and report settlement across multiple briefs"
+    (and
+      "CheckSession owns a MemoryUniverse, a list of Loaded namespaces, and a CachingOracle wrapping JevBatcher"
+      "CheckSession::submit_brief compiles or links a brief with optional bindings and enqueues its tickets via submit_in_universe"
+      "CheckSession::pending_digests returns hex-encoded SHA-256 digests for unresolved tickets before batching"
+      "CheckSession::resolve_cached resolves pending tickets matching a hex digest from a cached answer JSON"
+      "CheckSession::drain_batches drains unresolved questions into JevBatch records exposing body, has_images, headers, and question metadata"
+      "CheckSession::accept_response parses a Jev response with JevBatch::parse_response, updates JevBatcher, and returns resolved digest-answer pairs"
+      "CheckSession::settle waits on all submitted brief tickets and renders each brief with report_json::check_report")))
+
+;; ── 3. Invariant: Blob Upload Bytes Never Flow Through the DO ────────────────
+
+(detail
+  (claim "BLOBS is bound to an R2 bucket in wrangler.toml"
+    (witness "../../wrangler.toml"))
+  (claim "putContentAddressedBlob hashes bytes with SHA-256, checks bucket.head for sha256/<digest>, and writes via bucket.put only on a miss"
+    (witness "../../src/blobs.ts"))
+  (claim "In src/index.ts, PUT /domains/:space/notes encodes body.source as UTF-8, stores it in env.BLOBS via putContentAddressedBlob, and sends only metadata without source to POST /notes/commit on the DO"
+    (witness "../../src/index.ts"))
+  (claim "In src/index.ts, PUT /domains/:space/witnesses accepts JSON text or base64 or raw binary with a uri query parameter, stores bytes in env.BLOBS via putContentAddressedBlob, and sends only metadata without content to POST /witnesses/commit on the DO"
+    (witness "../../src/index.ts"))
+  (claim "GroundedDomainDO never calls BLOBS.put"
+    (witness "../../src/domain-do.ts"))
+  (claim "GroundedDomainDO exposes no HTTP route that accepts raw note source or witness payload bytes, handling ingestion exclusively via POST /notes/commit and POST /witnesses/commit"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /notes/commit and POST /witnesses/commit enforce that r2_key matches sha256/<content_sha256> with a 64-character lowercase hex digest"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /witnesses/commit checks blob existence with BLOBS.head without reading witness bytes and upserts the witnesses table"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /notes/commit reads the committed brief text from BLOBS.get to inspect it against stored namespaces, upserts notes, and replaces the note's rows in edges"
+    (witness "../../src/domain-do.ts"))
+
+  (claim "Ingested brief and witness upload bytes never flow through GroundedDomainDO: R2 writes occur outside the DO and the DO commits only content-addressed metadata"
+    (and
+      "BLOBS is bound to an R2 bucket in wrangler.toml"
+      "putContentAddressedBlob hashes bytes with SHA-256, checks bucket.head for sha256/<digest>, and writes via bucket.put only on a miss"
+      "In src/index.ts, PUT /domains/:space/notes encodes body.source as UTF-8, stores it in env.BLOBS via putContentAddressedBlob, and sends only metadata without source to POST /notes/commit on the DO"
+      "In src/index.ts, PUT /domains/:space/witnesses accepts JSON text or base64 or raw binary with a uri query parameter, stores bytes in env.BLOBS via putContentAddressedBlob, and sends only metadata without content to POST /witnesses/commit on the DO"
+      "GroundedDomainDO never calls BLOBS.put"
+      "GroundedDomainDO exposes no HTTP route that accepts raw note source or witness payload bytes, handling ingestion exclusively via POST /notes/commit and POST /witnesses/commit"
+      "POST /witnesses/commit checks blob existence with BLOBS.head without reading witness bytes and upserts the witnesses table")))
+
+;; ── 4. GroundedDomainDO Storage & Bi-Directional Index ───────────────────────
+
+(detail
+  (claim "GroundedDomainDO initializes its SQLite schema inside ctx.blockConcurrencyWhile in its constructor"
+    (witness "../../src/domain-do.ts"))
+  (claim "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, and oracle_cache"
+    (witness "../../src/domain-do.ts"))
+  (claim "The edges table has primary key (note_id, witness_uri) and indexes on (witness_uri, note_id) and (witness_prefix, note_id)"
+    (witness "../../src/domain-do.ts"))
+  (claim "The oracle_cache table uses digest alone as its primary key while storing model as a non-key column"
+    (witness "../../src/domain-do.ts"))
+  (claim "GroundedDomainDO.fetch catches thrown errors and returns them as HTTP 400 JSON"
+    (witness "../../src/domain-do.ts"))
+
+  (claim "GroundedDomainDO initializes a five-table SQLite schema with forward and reverse edge indexes and a digest-keyed oracle cache"
+    (and
+      "GroundedDomainDO initializes its SQLite schema inside ctx.blockConcurrencyWhile in its constructor"
+      "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, and oracle_cache"
+      "The edges table has primary key (note_id, witness_uri) and indexes on (witness_uri, note_id) and (witness_prefix, note_id)"
+      "The oracle_cache table uses digest alone as its primary key while storing model as a non-key column")))
+
+(detail
+  (claim "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or otherwise lists all notes"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /check queries edges by note_id to discover cited witness URIs for the selected notes"
+    (witness "../../src/domain-do.ts"))
+
+  (claim "SQLite edges support both note-to-witness and witness-to-note lookups"
+    (and
+      "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, and oracle_cache"
+      "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or otherwise lists all notes"
+      "POST /check queries edges by note_id to discover cited witness URIs for the selected notes")))
+
+;; ── 5. Verification Lifecycle & Oracle Integration ───────────────────────────
+
+(detail
+  (claim "POST /check selects target notes by non-empty note_ids, else by witness_uri via edges, else all notes, returning early when none match"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /check loads all stored namespaces and available cited witness blobs into one WasmCheckSession and frees it in a finally block"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /check skips missing witness blobs so autoground handles missing witnesses, while throwing if a target note blob is missing from BLOBS"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /check resolves pending digests from SQLite oracle_cache before draining batches"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /check submits all selected notes into the shared WasmCheckSession and executes drained batches in parallel via Promise.all and runJevBatch"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /check writes newly resolved oracle answers into SQLite oracle_cache and calls failBatch on transport errors"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /check settles all submitted briefs and inserts a timestamped check row per brief into the checks table"
+    (witness "../../src/domain-do.ts"))
+
+  (claim "POST /check runs a cache-aware, batched multi-brief verification pipeline and records check history in SQLite"
+    (and
+      "POST /check selects target notes by non-empty note_ids, else by witness_uri via edges, else all notes, returning early when none match"
+      "POST /check loads all stored namespaces and available cited witness blobs into one WasmCheckSession and frees it in a finally block"
+      "POST /check resolves pending digests from SQLite oracle_cache before draining batches"
+      "POST /check submits all selected notes into the shared WasmCheckSession and executes drained batches in parallel via Promise.all and runJevBatch"
+      "POST /check writes newly resolved oracle answers into SQLite oracle_cache and calls failBatch on transport errors"
+      "POST /check settles all submitted briefs and inserts a timestamped check row per brief into the checks table")))
+
+(detail
+  (claim "runJevBatch invokes ai.run on the Workers AI binding using typesafe/jev as its default model id"
+    (witness "../../src/jev.ts"))
+  (claim "runJevBatch optionally strips body.model and forwards non-empty batch headers via extraHeaders"
+    (witness "../../src/jev.ts"))
+  (claim "GroundedDomainDO calls runJevBatch with this.env.AI during POST /check"
+    (witness "../../src/domain-do.ts"))
+  (claim "runJevSmokeTest exercises both multi-brief text batching with claim deduplication and an optional 280x280 PNG image witness through WasmCheckSession and runJevBatch"
+    (witness "../../src/smoke.ts"))
+  (claim "scripts/smoke-jev.mjs boots the Worker with Wrangler unstable_dev and POSTs to /smoke/jev"
+    (witness "../../scripts/smoke-jev.mjs"))
+
+  (claim "Both GroundedDomainDO and runJevSmokeTest invoke Workers AI through runJevBatch"
+    (and
+      "runJevBatch invokes ai.run on the Workers AI binding using typesafe/jev as its default model id"
+      "GroundedDomainDO calls runJevBatch with this.env.AI during POST /check"
+      "runJevSmokeTest exercises both multi-brief text batching with claim deduplication and an optional 280x280 PNG image witness through WasmCheckSession and runJevBatch")))

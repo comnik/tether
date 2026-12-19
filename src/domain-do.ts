@@ -3,15 +3,18 @@ import type { Env } from "./env";
 import { runJevBatch, WORKERS_AI_JEV_MODEL } from "./jev";
 import { getEngineInfo, inspectBrief, WasmCheckSession } from "./wasm";
 
-async function sha256Hex(data: Uint8Array | string): Promise<string> {
-  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 function witnessPrefixOf(uri: string): string {
   const idx = uri.lastIndexOf("/");
   return idx > 0 ? uri.slice(0, idx) : "";
+}
+
+function assertContentAddressedKey(r2Key: string, sha256: string): void {
+  if (!/^[0-9a-f]{64}$/.test(sha256)) {
+    throw new Error("`content_sha256` must be a 64-character lowercase hex SHA-256 digest");
+  }
+  if (r2Key !== `sha256/${sha256}`) {
+    throw new Error("`r2_key` must match `sha256/<content_sha256>`");
+  }
 }
 
 type NoteRow = {
@@ -113,14 +116,14 @@ export class GroundedDomainDO extends DurableObject<Env> {
       if (request.method === "GET" && path === "/status") {
         return this.handleStatus();
       }
-      if (request.method === "PUT" && path === "/notes") {
-        return await this.handlePutNote(request);
+      if (request.method === "POST" && path === "/notes/commit") {
+        return await this.handleCommitNote(request);
       }
       if (request.method === "GET" && path === "/notes") {
         return this.handleGetNotes(url);
       }
-      if (request.method === "PUT" && path === "/witnesses") {
-        return await this.handlePutWitness(request);
+      if (request.method === "POST" && path === "/witnesses/commit") {
+        return await this.handleCommitWitness(request);
       }
       if (request.method === "POST" && path === "/check") {
         return await this.handleCheck(request);
@@ -149,7 +152,9 @@ export class GroundedDomainDO extends DurableObject<Env> {
     });
   }
 
-  private async loadAllNamespaces(excludeId?: string): Promise<Array<{ path: string; source: string; is_markdown: boolean }>> {
+  private async loadAllNamespaces(
+    excludeId?: string,
+  ): Promise<Array<{ path: string; source: string; is_markdown: boolean }>> {
     const rows = this.sql
       .exec<NoteRow>("SELECT * FROM notes WHERE namespace IS NOT NULL")
       .toArray();
@@ -167,29 +172,39 @@ export class GroundedDomainDO extends DurableObject<Env> {
     return loaded;
   }
 
-  private async handlePutNote(request: Request): Promise<Response> {
+  /**
+   * Commit a note whose raw brief blob has already been stored content-addressed in R2.
+   * GroundedDomainDO never accepts raw upload bytes or calls BLOBS.put.
+   */
+  private async handleCommitNote(request: Request): Promise<Response> {
     const body = (await request.json()) as {
-      id: string;
+      id?: string;
       path?: string;
-      source: string;
+      r2_key?: string;
+      content_sha256?: string;
       is_markdown?: boolean;
+      deduplicated?: boolean;
     };
-    if (!body.id || typeof body.source !== "string") {
-      return Response.json({ error: "`id` and `source` are required" }, { status: 400 });
+    if (!body.id || !body.r2_key || !body.content_sha256) {
+      return Response.json(
+        { error: "`id`, `r2_key`, and `content_sha256` are required" },
+        { status: 400 },
+      );
     }
+    assertContentAddressedKey(body.r2_key, body.content_sha256);
+
+    const obj = await this.env.BLOBS.get(body.r2_key);
+    if (!obj) {
+      return Response.json({ error: `blob ${body.r2_key} not found in BLOBS` }, { status: 404 });
+    }
+    const source = await obj.text();
     const notePath = body.path ?? body.id;
     const isMarkdown = body.is_markdown ?? notePath.endsWith(".md");
     const namespaces = await this.loadAllNamespaces(body.id);
-    const inspection = inspectBrief(body.source, {
+    const inspection = inspectBrief(source, {
       isMarkdown,
       path: notePath,
       namespaces,
-    });
-
-    const sha = await sha256Hex(body.source);
-    const r2Key = `sha256/${sha}`;
-    await this.env.BLOBS.put(r2Key, body.source, {
-      httpMetadata: { contentType: isMarkdown ? "text/markdown" : "text/plain" },
     });
 
     const now = Date.now();
@@ -207,8 +222,8 @@ export class GroundedDomainDO extends DurableObject<Env> {
       body.id,
       notePath,
       inspection.namespace,
-      r2Key,
-      sha,
+      body.r2_key,
+      body.content_sha256,
       isMarkdown ? 1 : 0,
       inspection.claim_count,
       now,
@@ -227,8 +242,9 @@ export class GroundedDomainDO extends DurableObject<Env> {
     return Response.json({
       id: body.id,
       path: notePath,
-      r2_key: r2Key,
-      content_sha256: sha,
+      r2_key: body.r2_key,
+      content_sha256: body.content_sha256,
+      deduplicated: body.deduplicated ?? false,
       inspection,
     });
   }
@@ -267,54 +283,39 @@ export class GroundedDomainDO extends DurableObject<Env> {
     return Response.json({ notes: rows });
   }
 
-  private async handlePutWitness(request: Request): Promise<Response> {
-    const contentType = request.headers.get("content-type") ?? "application/octet-stream";
-    let uri: string;
-    let bytes: Uint8Array;
-    let etag: string | null = null;
-    let mime = contentType;
+  /**
+   * Commit witness metadata for a blob already stored content-addressed in R2.
+   * Verifies presence via BLOBS.head without streaming witness bytes through the DO.
+   */
+  private async handleCommitWitness(request: Request): Promise<Response> {
+    const body = (await request.json()) as {
+      uri?: string;
+      r2_key?: string;
+      content_sha256?: string;
+      byte_length?: number;
+      content_type?: string;
+      etag?: string | null;
+      deduplicated?: boolean;
+    };
+    if (!body.uri || !body.r2_key || !body.content_sha256) {
+      return Response.json(
+        { error: "`uri`, `r2_key`, and `content_sha256` are required" },
+        { status: 400 },
+      );
+    }
+    assertContentAddressedKey(body.r2_key, body.content_sha256);
 
-    if (contentType.includes("application/json")) {
-      const body = (await request.json()) as {
-        uri: string;
-        content?: string;
-        content_base64?: string;
-        etag?: string;
-        content_type?: string;
-      };
-      if (!body.uri) {
-        return Response.json({ error: "`uri` is required" }, { status: 400 });
-      }
-      uri = body.uri;
-      etag = body.etag ?? null;
-      mime = body.content_type ?? "text/plain; charset=utf-8";
-      if (typeof body.content_base64 === "string") {
-        const bin = atob(body.content_base64);
-        bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-      } else if (typeof body.content === "string") {
-        bytes = new TextEncoder().encode(body.content);
-      } else {
-        return Response.json(
-          { error: "either `content` or `content_base64` is required" },
-          { status: 400 },
-        );
-      }
-    } else {
-      const url = new URL(request.url);
-      const qUri = url.searchParams.get("uri");
-      if (!qUri) {
-        return Response.json({ error: "`uri` query param is required for binary upload" }, { status: 400 });
-      }
-      uri = qUri;
-      etag = request.headers.get("etag");
-      bytes = new Uint8Array(await request.arrayBuffer());
+    const head = await this.env.BLOBS.head(body.r2_key);
+    if (!head) {
+      return Response.json({ error: `blob ${body.r2_key} not found in BLOBS` }, { status: 404 });
     }
 
-    const sha = await sha256Hex(bytes);
-    const r2Key = `sha256/${sha}`;
-    await this.env.BLOBS.put(r2Key, bytes, { httpMetadata: { contentType: mime } });
-
+    const byteLength = body.byte_length ?? head.size;
+    const contentType =
+      body.content_type ?? head.httpMetadata?.contentType ?? "application/octet-stream";
+    const etag = body.etag ?? head.httpEtag ?? null;
     const now = Date.now();
+
     this.sql.exec(
       `INSERT INTO witnesses (uri, r2_key, etag, content_sha256, byte_length, content_type, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -325,21 +326,22 @@ export class GroundedDomainDO extends DurableObject<Env> {
          byte_length = excluded.byte_length,
          content_type = excluded.content_type,
          updated_at = excluded.updated_at`,
-      uri,
-      r2Key,
+      body.uri,
+      body.r2_key,
       etag,
-      sha,
-      bytes.byteLength,
-      mime,
+      body.content_sha256,
+      byteLength,
+      contentType,
       now,
     );
 
     return Response.json({
-      uri,
-      r2_key: r2Key,
+      uri: body.uri,
+      r2_key: body.r2_key,
       etag,
-      content_sha256: sha,
-      byte_length: bytes.byteLength,
+      content_sha256: body.content_sha256,
+      byte_length: byteLength,
+      deduplicated: body.deduplicated ?? false,
     });
   }
 
