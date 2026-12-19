@@ -4,7 +4,6 @@
 
 (name AI)
 (name BLOBS)
-(name DOMAIN_DO)
 (name GroundedDomainDO)
 (name CheckSession)
 (name WasmCheckSession)
@@ -24,25 +23,22 @@
 ;; ── 1. Runtime Topology & Cloudflare Bindings ────────────────────────────────
 
 (detail
-  (claim "wrangler.toml configures the Worker entry point as src/index.ts"
-    (witness "../../wrangler.toml"))
-  (claim "wrangler.toml binds AI as a remote Workers AI binding"
-    (witness "../../wrangler.toml"))
-  (claim "wrangler.toml binds BLOBS to the R2 bucket tether-blobs"
-    (witness "../../wrangler.toml"))
-  (claim "wrangler.toml binds DOMAIN_DO to the Durable Object class GroundedDomainDO"
-    (witness "../../wrangler.toml"))
-  (claim "wrangler.toml enables SQLite storage for GroundedDomainDO via new_sqlite_classes"
-    (witness "../../wrangler.toml"))
-  (claim "Env types AI, BLOBS, and DOMAIN_DO in TypeScript"
+  (claim "cloudflare.config.ts configures the Worker entrypoint as src/index.ts"
+    (witness "../../cloudflare.config.ts"))
+  (claim "cloudflare.config.ts binds AI as a Workers AI binding with remote dev enabled"
+    (witness "../../cloudflare.config.ts"))
+  (claim "cloudflare.config.ts binds BLOBS to the R2 bucket tether-blobs"
+    (witness "../../cloudflare.config.ts"))
+  (claim "cloudflare.config.ts declares GroundedDomainDO as a Durable Object export with sqlite storage"
+    (witness "../../cloudflare.config.ts"))
+  (claim "Env types AI and BLOBS and WorkerExports types GroundedDomainDO in TypeScript"
     (witness "../../src/env.ts"))
 
   (claim "The Worker runtime combines a remote Workers AI binding, an R2 bucket, and a SQLite-backed Durable Object"
     (and
-      "wrangler.toml binds AI as a remote Workers AI binding"
-      "wrangler.toml binds BLOBS to the R2 bucket tether-blobs"
-      "wrangler.toml binds DOMAIN_DO to the Durable Object class GroundedDomainDO"
-      "wrangler.toml enables SQLite storage for GroundedDomainDO via new_sqlite_classes")))
+      "cloudflare.config.ts binds AI as a Workers AI binding with remote dev enabled"
+      "cloudflare.config.ts binds BLOBS to the R2 bucket tether-blobs"
+      "cloudflare.config.ts declares GroundedDomainDO as a Durable Object export with sqlite storage")))
 
 (detail
   (claim "GET /health returns service health and engine metadata from getEngineInfo"
@@ -76,7 +72,7 @@
 
   (claim "The Worker invokes autoground compiled without filesystem or network IO via a synchronously initialized wasm-bindgen module"
     (and
-      "wrangler.toml configures the Worker entry point as src/index.ts"
+      "cloudflare.config.ts configures the Worker entrypoint as src/index.ts"
       "autoground compiled with default-features disabled has no filesystem or network IO"
       "wasm/Cargo.toml defines tether-wasm depending on autoground via a local path with default-features disabled"
       "scripts/build-wasm.sh compiles tether-wasm for wasm32-unknown-unknown and runs wasm-bindgen with target web into src/wasm-pkg"
@@ -118,8 +114,8 @@
 ;; ── 3. Invariant: Blob Upload Bytes Never Flow Through the DO ────────────────
 
 (detail
-  (claim "BLOBS is bound to an R2 bucket in wrangler.toml"
-    (witness "../../wrangler.toml"))
+  (claim "BLOBS is bound to an R2 bucket in cloudflare.config.ts"
+    (witness "../../cloudflare.config.ts"))
   (claim "putContentAddressedBlob hashes bytes with SHA-256, checks bucket.head for sha256/<digest>, and writes via bucket.put only on a miss"
     (witness "../../src/blobs.ts"))
   (claim "In src/index.ts, PUT /domains/:space/notes encodes body.source as UTF-8, stores it in env.BLOBS via putContentAddressedBlob, and sends only metadata without source to POST /notes/commit on the DO"
@@ -139,7 +135,7 @@
 
   (claim "Ingested brief and witness upload bytes never flow through GroundedDomainDO: R2 writes occur outside the DO and the DO commits only content-addressed metadata"
     (and
-      "BLOBS is bound to an R2 bucket in wrangler.toml"
+      "BLOBS is bound to an R2 bucket in cloudflare.config.ts"
       "putContentAddressedBlob hashes bytes with SHA-256, checks bucket.head for sha256/<digest>, and writes via bucket.put only on a miss"
       "In src/index.ts, PUT /domains/:space/notes encodes body.source as UTF-8, stores it in env.BLOBS via putContentAddressedBlob, and sends only metadata without source to POST /notes/commit on the DO"
       "In src/index.ts, PUT /domains/:space/witnesses accepts JSON text or base64 or raw binary with a uri query parameter, stores bytes in env.BLOBS via putContentAddressedBlob, and sends only metadata without content to POST /witnesses/commit on the DO"
@@ -156,17 +152,17 @@
     (witness "../../src/domain-do.ts"))
   (claim "The edges table has primary key (note_id, witness_uri) and indexes on (witness_uri, note_id) and (witness_prefix, note_id)"
     (witness "../../src/domain-do.ts"))
-  (claim "The oracle_cache table uses digest alone as its primary key while storing model as a non-key column"
+  (claim "The oracle_cache table uses composite primary key (digest, model)"
     (witness "../../src/domain-do.ts"))
   (claim "GroundedDomainDO.fetch catches thrown errors and returns them as HTTP 400 JSON"
     (witness "../../src/domain-do.ts"))
 
-  (claim "GroundedDomainDO initializes a five-table SQLite schema with forward and reverse edge indexes and a digest-keyed oracle cache"
+  (claim "GroundedDomainDO initializes a five-table SQLite schema with forward and reverse edge indexes and a model-scoped oracle cache"
     (and
       "GroundedDomainDO initializes its SQLite schema inside ctx.blockConcurrencyWhile in its constructor"
       "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, and oracle_cache"
       "The edges table has primary key (note_id, witness_uri) and indexes on (witness_uri, note_id) and (witness_prefix, note_id)"
-      "The oracle_cache table uses digest alone as its primary key while storing model as a non-key column")))
+      "The oracle_cache table uses composite primary key (digest, model)")))
 
 (detail
   (claim "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or otherwise lists all notes"
@@ -183,7 +179,7 @@
 ;; ── 5. Verification Lifecycle & Oracle Integration ───────────────────────────
 
 (detail
-  (claim "POST /check selects target notes by non-empty note_ids, else by witness_uri via edges, else all notes, returning early when none match"
+  (claim "POST /check selects target notes by non-empty note_ids, else by witness_uri, else by witness_prefix, else all notes, returning early when none match"
     (witness "../../src/domain-do.ts"))
   (claim "POST /check loads all stored namespaces and available cited witness blobs into one WasmCheckSession and frees it in a finally block"
     (witness "../../src/domain-do.ts"))
@@ -200,7 +196,7 @@
 
   (claim "POST /check runs a cache-aware, batched multi-brief verification pipeline and records check history in SQLite"
     (and
-      "POST /check selects target notes by non-empty note_ids, else by witness_uri via edges, else all notes, returning early when none match"
+      "POST /check selects target notes by non-empty note_ids, else by witness_uri, else by witness_prefix, else all notes, returning early when none match"
       "POST /check loads all stored namespaces and available cited witness blobs into one WasmCheckSession and frees it in a finally block"
       "POST /check resolves pending digests from SQLite oracle_cache before draining batches"
       "POST /check submits all selected notes into the shared WasmCheckSession and executes drained batches in parallel via Promise.all and runJevBatch"
@@ -208,19 +204,19 @@
       "POST /check settles all submitted briefs and inserts a timestamped check row per brief into the checks table")))
 
 (detail
-  (claim "runJevBatch invokes ai.run on the Workers AI binding using typesafe/jev as its default model id"
+  (claim "runJevBatch invokes ai.run on the Workers AI binding using typesafe/jev-1.14.0 as its default model id and default AI Gateway"
     (witness "../../src/jev.ts"))
-  (claim "runJevBatch optionally strips body.model and forwards non-empty batch headers via extraHeaders"
+  (claim "runJevBatch strips body.model by default, forwards non-empty batch headers via extraHeaders, and unwraps Cloudflare's Completed result envelope"
     (witness "../../src/jev.ts"))
   (claim "GroundedDomainDO calls runJevBatch with this.env.AI during POST /check"
     (witness "../../src/domain-do.ts"))
   (claim "runJevSmokeTest exercises both multi-brief text batching with claim deduplication and an optional 280x280 PNG image witness through WasmCheckSession and runJevBatch"
     (witness "../../src/smoke.ts"))
-  (claim "scripts/smoke-jev.mjs boots the Worker with Wrangler unstable_dev and POSTs to /smoke/jev"
+  (claim "scripts/smoke-jev.mjs starts cf dev, waits for /health, and POSTs to /smoke/jev"
     (witness "../../scripts/smoke-jev.mjs"))
 
   (claim "Both GroundedDomainDO and runJevSmokeTest invoke Workers AI through runJevBatch"
     (and
-      "runJevBatch invokes ai.run on the Workers AI binding using typesafe/jev as its default model id"
+      "runJevBatch invokes ai.run on the Workers AI binding using typesafe/jev-1.14.0 as its default model id and default AI Gateway"
       "GroundedDomainDO calls runJevBatch with this.env.AI during POST /check"
       "runJevSmokeTest exercises both multi-brief text batching with claim deduplication and an optional 280x280 PNG image witness through WasmCheckSession and runJevBatch")))

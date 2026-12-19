@@ -2,15 +2,15 @@
 
 ## Sub-features
 
-- **Multi-brief verification (`POST /domains/:space/check`):** Verifies selected notes (`note_ids`), notes citing a `witness_uri` *(planned v1: also `witness_prefix`)*, or all notes in one shared `WasmCheckSession` (`CachingOracle<JevBatcher>`), reusing DO SQLite `oracle_cache` before calling Workers AI (`typesafe/jev`) in parallel and recording a history row per brief in `checks`.
-- **Per-note drift history (`GET /domains/:space/notes/:id/checks` — *planned v1*):** Lists historical verification runs for a note ordered newest-first (`?limit=`, `?include=report`).
-- **Domain status (`GET /domains/:space/status`):** Returns WASM engine metadata and SQLite row counts (`notes`, `edges`, `witnesses`, `checks`, `oracle_cache`), *(planned v1: plus latest verdict breakdown across notes)*.
+- **Multi-brief verification (`POST /domains/:space/check`):** Verifies selected notes (`note_ids`), notes citing a `witness_uri` or `witness_prefix`, or all notes in one shared `WasmCheckSession` (`CachingOracle<JevBatcher>`), reusing model-scoped DO SQLite `oracle_cache` before calling Workers AI (`typesafe/jev-1.14.0`) in parallel and recording a history row per brief in `checks`.
+- **Per-note drift history (`GET /domains/:space/notes/:id/checks`):** Lists historical verification runs for a note ordered newest-first (`?limit=`, `?include=report`).
+- **Domain status (`GET /domains/:space/status`):** Returns WASM engine metadata, SQLite row counts (`notes`, `edges`, `witnesses`, `checks`, `oracle_cache`), and a breakdown of notes by latest verification verdict.
 
 <!--
 ```brief
 (ns tether.api.verification)
 
-(claim "POST /check selects target notes by non-empty note_ids, else by witness_uri via edges, else all notes, returning early when none match"
+(claim "POST /check selects target notes by non-empty note_ids, else by witness_uri, else by witness_prefix, else all notes, returning early when none match"
   (witness "../../src/domain-do.ts"))
 
 (claim "POST /check supports filtering target notes by witness_prefix in addition to note_ids and witness_uri"
@@ -30,7 +30,7 @@
 ## How to reach it
 
 - `POST /domains/:space/check` with optional JSON body `{ note_ids?, witness_uri?, witness_prefix?, model? }`
-- `GET /domains/:space/notes/:id/checks` *(planned v1; optional `?limit=`, `?include=report`)*
+- `GET /domains/:space/notes/:id/checks` (optional `?limit=`, `?include=report`)
 - `GET /domains/:space/status` (also the default subpath for bare `GET /domains/:space`)
 
 <!--
@@ -44,7 +44,7 @@
 
 - **Shared deduplication & batching:** All selected notes are submitted into one `WasmCheckSession` (`CachingOracle<JevBatcher>`), which deduplicates identical `(state, question)` pairs by SHA-256 digest and batches distinct questions over the same witness state (up to 100 questions per `JevBatch`).
 - **Cache-before-AI:** Before draining batches, `POST /check` queries `pending_digests()` against DO SQLite `oracle_cache` and resolves cache hits via `resolve_cached()`. Only uncached batches are sent in parallel via `Promise.all` + `runJevBatch`, and newly resolved answers are persisted back to `oracle_cache`.
-- **Model-scoped oracle cache (*planned v1*):** `oracle_cache` should key entries by `(digest, model)` so switching or upgrading Jev models never serves stale verdicts.
+- **Model-scoped oracle cache:** `oracle_cache` keys entries by `(digest, model)` so switching or upgrading Jev models never serves stale verdicts.
 - **Deterministic cleanup & history:** `WasmCheckSession.free()` always runs in a `finally` block. Each settled brief writes a UUID-keyed row (`verdict`, `verified_claims`, `total_claims`, `report_json`, `input_tokens`, `requests`, `duration_ms`, `checked_at`) into `checks`.
 
 <!--

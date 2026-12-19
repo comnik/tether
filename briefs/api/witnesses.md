@@ -3,8 +3,8 @@
 ## Sub-features
 
 - **Content-addressed witness ingestion (`PUT /domains/:space/witnesses`):** Accepts UTF-8 text, base64-encoded binary (e.g. PNG/JPEG images), or raw binary bodies, stores them under `sha256/<digest>` in R2 via the stateless Worker, and commits metadata (`uri`, `r2_key`, `etag`, `content_sha256`, `byte_length`, `content_type`) to DO SQLite.
-- **Witness lookup & streaming (`GET /domains/:space/witnesses` — *planned v1*):** Lists tracked witnesses (optionally filtered by `?prefix=`) or fetches a single witness by `?uri=<exact>` along with citing notes; `?include=blob` streams raw bytes directly from R2 in the stateless Worker without passing bytes through the DO.
-- **Witness deletion (`DELETE /domains/:space/witnesses?uri=...` — *planned v1*):** Removes a deleted file or URI from the `witnesses` table so citing notes report `missing_file` drift on the next check.
+- **Witness lookup & streaming (`GET /domains/:space/witnesses`):** Lists tracked witnesses (optionally filtered by `?prefix=`) or fetches a single witness by `?uri=<exact>` along with citing notes; `?include=blob` streams raw bytes directly from R2 in the stateless Worker without passing bytes through the DO.
+- **Witness deletion (`DELETE /domains/:space/witnesses?uri=...`):** Removes a deleted file or URI from the `witnesses` table so citing notes report `missing_file` drift on the next check.
 
 <!--
 ```brief
@@ -29,8 +29,8 @@
 - `PUT /domains/:space/witnesses`
   - JSON (`content-type: application/json`): `{ uri, content?, content_base64?, etag?, content_type? }`
   - Binary (any other `content-type`): raw body with `?uri=<witness-uri>` and optional `ETag` header
-- `GET /domains/:space/witnesses` *(planned v1; `?prefix=`, `?uri=`, `?include=blob`)*
-- `DELETE /domains/:space/witnesses?uri=<witness-uri>` *(planned v1)*
+- `GET /domains/:space/witnesses` (`?prefix=`, `?uri=`, `?include=blob`)
+- `DELETE /domains/:space/witnesses?uri=<witness-uri>`
 - Internal DO commit boundary: `POST /witnesses/commit` with `{ uri, r2_key, content_sha256, byte_length?, content_type?, etag?, deduplicated? }`
 
 <!--

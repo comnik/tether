@@ -25,15 +25,15 @@
 
 - `GET /health`
 - `GET /smoke/jev` or `POST /smoke/jev`
-  - Optional parameters (JSON body on `POST` or query string on `GET`): `model` (defaults to `typesafe/jev`), `stripBodyModel` (`boolean`), `includeImage` (`boolean`, defaults to `true`).
-- Local CLI runner: `npm run smoke:jev` (`scripts/smoke-jev.mjs`), which boots the Worker via Wrangler `unstable_dev` and POSTs to `/smoke/jev`.
+  - Optional parameters (JSON body on `POST` or query string on `GET`): `model` (defaults to `typesafe/jev-1.14.0`), `stripBodyModel` (`boolean`, defaults to `true`), `includeImage` (`boolean`, defaults to `true`).
+- Local CLI runner: `npm run smoke:jev` (`scripts/smoke-jev.mjs`), which starts `cf dev`, waits for `/health`, and POSTs to `/smoke/jev`.
 
 <!--
 ```brief
 (claim "GET or POST /smoke/jev parses optional model, stripBodyModel, and includeImage options and invokes runJevSmokeTest"
   (witness "../../src/index.ts"))
 
-(claim "scripts/smoke-jev.mjs runs unstable_dev on src/index.ts and POSTs to /smoke/jev"
+(claim "scripts/smoke-jev.mjs starts cf dev, waits for /health, and POSTs to /smoke/jev"
   (witness "../../scripts/smoke-jev.mjs"))
 ```
 -->
@@ -43,7 +43,7 @@
 - `src/wasm.ts` initializes the precompiled `.wasm` module synchronously once per isolate via `initSync({ module: wasmModule })` without performing a runtime `fetch`.
 - `runJevSmokeTest` exercises two text briefs over `src/server.ts` (including one duplicated claim across briefs and one contradicted claim) in a single `WasmCheckSession` and frees the WASM session in a `finally` block.
 - When `includeImage` is enabled, `runJevSmokeTest` generates a valid 280×280 solid-red RGB PNG using Web Streams `CompressionStream("deflate")` and verifies claims against `swatch.png` in a second `WasmCheckSession`.
-- `runJevBatch` invokes `ai.run` using `typesafe/jev` by default, optionally deletes `body.model` when `stripBodyModel` is true, and forwards non-empty batch headers via `extraHeaders`.
+- `runJevBatch` invokes `ai.run` using `typesafe/jev-1.14.0` and the `default` AI Gateway by default, strips `body.model` by default, forwards non-empty batch headers via `extraHeaders`, and unwraps Cloudflare's `{ state: "Completed", result }` envelope.
 
 <!--
 ```brief
@@ -56,20 +56,20 @@
 (claim "When includeImage is true, runJevSmokeTest generates a 280x280 solid-red PNG with CompressionStream deflate and checks claims against swatch.png"
   (witness "../../src/smoke.ts"))
 
-(claim "runJevBatch defaults to typesafe/jev, optionally deletes body.model, and passes non-empty batch headers via extraHeaders"
+(claim "runJevBatch defaults to typesafe/jev-1.14.0 and the default AI Gateway, strips body.model by default, passes non-empty batch headers via extraHeaders, and unwraps the Completed result envelope"
   (witness "../../src/jev.ts"))
 ```
 -->
 
 ## Gotchas & boundaries
 
-- Workers AI (`binding = "AI"`) runs remotely (`remote = true` in `wrangler.toml`) even during local `wrangler dev`, so `/smoke/jev` requires Cloudflare authentication (`wrangler login` or API token) and incurs Workers AI usage.
+- Workers AI (`AI` binding) runs remotely (`dev: { remote: true }` in `cloudflare.config.ts`) even during local `cf dev`, so `/smoke/jev` requires Cloudflare authentication (`cf auth login` or API token) and incurs Workers AI usage.
 - Uncaught errors inside `/smoke/jev` are returned as HTTP `500` JSON with `{ ok: false, error, stack }`.
 
 <!--
 ```brief
-(claim "wrangler.toml configures the AI binding with remote = true"
-  (witness "../../wrangler.toml"))
+(claim "cloudflare.config.ts configures the AI binding with remote dev enabled"
+  (witness "../../cloudflare.config.ts"))
 
 (claim "In src/index.ts, errors thrown by runJevSmokeTest are caught and returned as HTTP 500 JSON with ok false"
   (witness "../../src/index.ts"))

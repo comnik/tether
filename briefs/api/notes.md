@@ -4,8 +4,8 @@
 
 - **Note upsert (`PUT /domains/:space/notes`):** Stores immutable raw `.brief` or `.md` source content-addressed in R2 (`BLOBS`), compiles/links the brief against stored namespaces via WASM, and updates the DO's `notes` and bi-directional `edges` tables.
 - **Bi-directional note listing & reverse lookup (`GET /domains/:space/notes`):** Lists all notes in a domain space, or finds every note citing an exact witness URI (`?uri=`) or URI prefix (`?prefix=`).
-- **Single-note inspection (`GET /domains/:space/notes/:id` — *planned v1*):** Returns a single note's metadata, cited witness edges, latest check verdict, and optional `?include=source,report`.
-- **Note deletion (`DELETE /domains/:space/notes/:id` — *planned v1*):** Removes a note and its rows from `edges` while preserving immutable R2 blobs for historical check auditability.
+- **Single-note inspection (`GET /domains/:space/notes/:id`):** Returns a single note's metadata, cited witness edges, latest check verdict, and optional `?include=source,report`.
+- **Note deletion (`DELETE /domains/:space/notes/:id`):** Removes a note and its rows from `edges` while preserving immutable R2 blobs for historical check auditability.
 
 <!--
 ```brief
@@ -29,13 +29,13 @@
 
 - `PUT /domains/:space/notes` with JSON body `{ id, path?, source, is_markdown? }`
 - `GET /domains/:space/notes` (optional `?uri=<exact>` or `?prefix=<dir/>`)
-- `GET /domains/:space/notes/:id` *(planned v1; optional `?include=source,report`)*
-- `DELETE /domains/:space/notes/:id` *(planned v1)*
+- `GET /domains/:space/notes/:id` (optional `?include=source,report`)
+- `DELETE /domains/:space/notes/:id`
 - Internal DO commit boundary: `POST /notes/commit` with `{ id, path, r2_key, content_sha256, is_markdown, deduplicated? }`
 
 <!--
 ```brief
-(claim "Requests to /domains/:space/* dispatch to GroundedDomainDO via env.DOMAIN_DO.idFromName(space)"
+(claim "Requests to /domains/:space/* dispatch to GroundedDomainDO via ctx.exports.GroundedDomainDO.idFromName(space)"
   (witness "../../src/index.ts"))
 
 (claim "GroundedDomainDO handles note commits exclusively at POST /notes/commit"

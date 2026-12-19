@@ -38,6 +38,19 @@ type WitnessRow = {
   updated_at: number;
 };
 
+type CheckRow = {
+  id: string;
+  note_id: string;
+  verdict: string;
+  verified_claims: number;
+  total_claims: number;
+  report_json: string;
+  input_tokens: number;
+  requests: number;
+  duration_ms: number;
+  checked_at: number;
+};
+
 export class GroundedDomainDO extends DurableObject<Env> {
   private readonly sql: SqlStorage;
 
@@ -100,12 +113,31 @@ export class GroundedDomainDO extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS idx_checks_note_time ON checks(note_id, checked_at DESC);
 
       CREATE TABLE IF NOT EXISTS oracle_cache (
-        digest TEXT PRIMARY KEY,
-        answer_json TEXT NOT NULL,
+        digest TEXT NOT NULL,
         model TEXT NOT NULL,
-        created_at INTEGER NOT NULL
+        answer_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (digest, model)
       );
     `);
+
+    // Upgrade legacy single-column PK (digest) oracle_cache tables in existing local DOs.
+    const cacheCols = this.sql
+      .exec<{ name: string; pk: number }>("PRAGMA table_info(oracle_cache)")
+      .toArray();
+    const modelPk = cacheCols.find((c) => c.name === "model")?.pk ?? 0;
+    if (cacheCols.length > 0 && modelPk === 0) {
+      this.sql.exec(`
+        DROP TABLE oracle_cache;
+        CREATE TABLE oracle_cache (
+          digest TEXT NOT NULL,
+          model TEXT NOT NULL,
+          answer_json TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (digest, model)
+        );
+      `);
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -122,8 +154,31 @@ export class GroundedDomainDO extends DurableObject<Env> {
       if (request.method === "GET" && path === "/notes") {
         return this.handleGetNotes(url);
       }
+
+      const noteChecksMatch = path.match(/^\/notes\/([^/]+)\/checks$/);
+      if (request.method === "GET" && noteChecksMatch) {
+        return this.handleGetNoteChecks(decodeURIComponent(noteChecksMatch[1]), url);
+      }
+
+      const noteMatch = path.match(/^\/notes\/([^/]+)$/);
+      if (noteMatch) {
+        const noteId = decodeURIComponent(noteMatch[1]);
+        if (request.method === "GET") {
+          return await this.handleGetNoteById(noteId, url);
+        }
+        if (request.method === "DELETE") {
+          return this.handleDeleteNote(noteId);
+        }
+      }
+
       if (request.method === "POST" && path === "/witnesses/commit") {
         return await this.handleCommitWitness(request);
+      }
+      if (request.method === "GET" && path === "/witnesses") {
+        return this.handleGetWitnesses(url);
+      }
+      if (request.method === "DELETE" && path === "/witnesses") {
+        return this.handleDeleteWitness(url);
       }
       if (request.method === "POST" && path === "/check") {
         return await this.handleCheck(request);
@@ -140,6 +195,34 @@ export class GroundedDomainDO extends DurableObject<Env> {
       const row = this.sql.exec(`SELECT COUNT(*) AS n FROM ${table}`).one();
       return Number(row.n ?? 0);
     };
+
+    const verdictRows = this.sql
+      .exec<{ verdict: string; n: number }>(`
+        SELECT COALESCE(latest.verdict, 'unchecked') AS verdict, COUNT(*) AS n
+        FROM notes n
+        LEFT JOIN (
+          SELECT note_id, verdict
+          FROM (
+            SELECT note_id, verdict,
+                   ROW_NUMBER() OVER (PARTITION BY note_id ORDER BY checked_at DESC, rowid DESC) AS rn
+            FROM checks
+          )
+          WHERE rn = 1
+        ) latest ON latest.note_id = n.id
+        GROUP BY COALESCE(latest.verdict, 'unchecked')
+      `)
+      .toArray();
+
+    const verdicts: Record<string, number> = {
+      true: 0,
+      false: 0,
+      unknown: 0,
+      unchecked: 0,
+    };
+    for (const row of verdictRows) {
+      verdicts[row.verdict] = Number(row.n ?? 0);
+    }
+
     return Response.json({
       engine: getEngineInfo(),
       counts: {
@@ -149,6 +232,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
         checks: count("checks"),
         oracle_cache: count("oracle_cache"),
       },
+      verdicts,
     });
   }
 
@@ -283,6 +367,111 @@ export class GroundedDomainDO extends DurableObject<Env> {
     return Response.json({ notes: rows });
   }
 
+  private async handleGetNoteById(noteId: string, url: URL): Promise<Response> {
+    const note = this.sql
+      .exec<NoteRow>("SELECT * FROM notes WHERE id = ?", noteId)
+      .toArray()[0];
+    if (!note) {
+      return Response.json({ error: `note ${noteId} not found` }, { status: 404 });
+    }
+
+    const edges = this.sql
+      .exec<{ witness_uri: string }>(
+        "SELECT witness_uri FROM edges WHERE note_id = ? ORDER BY witness_uri ASC",
+        noteId,
+      )
+      .toArray()
+      .map((r) => r.witness_uri);
+
+    const latestRow = this.sql
+      .exec<CheckRow>(
+        "SELECT * FROM checks WHERE note_id = ? ORDER BY checked_at DESC, rowid DESC LIMIT 1",
+        noteId,
+      )
+      .toArray()[0];
+
+    const includeSet = new Set(
+      (url.searchParams.get("include") ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+
+    const latestCheck = latestRow
+      ? {
+          id: latestRow.id,
+          verdict: latestRow.verdict,
+          verified_claims: latestRow.verified_claims,
+          total_claims: latestRow.total_claims,
+          input_tokens: latestRow.input_tokens,
+          requests: latestRow.requests,
+          duration_ms: latestRow.duration_ms,
+          checked_at: latestRow.checked_at,
+          ...(includeSet.has("report") ? { report: JSON.parse(latestRow.report_json) } : {}),
+        }
+      : null;
+
+    let source: string | undefined;
+    if (includeSet.has("source")) {
+      const obj = await this.env.BLOBS.get(note.r2_key);
+      if (obj) {
+        source = await obj.text();
+      }
+    }
+
+    return Response.json({
+      note,
+      edges,
+      latest_check: latestCheck,
+      ...(source !== undefined ? { source } : {}),
+    });
+  }
+
+  private handleDeleteNote(noteId: string): Response {
+    const existing = this.sql
+      .exec<{ id: string }>("SELECT id FROM notes WHERE id = ?", noteId)
+      .toArray()[0];
+    if (!existing) {
+      return Response.json({ error: `note ${noteId} not found` }, { status: 404 });
+    }
+    // Immutable R2 blobs are intentionally retained for historical checks auditability.
+    this.sql.exec("DELETE FROM edges WHERE note_id = ?", noteId);
+    this.sql.exec("DELETE FROM notes WHERE id = ?", noteId);
+    return Response.json({ deleted: true, id: noteId });
+  }
+
+  private handleGetNoteChecks(noteId: string, url: URL): Response {
+    const limitParam = Number(url.searchParams.get("limit") ?? 50);
+    const limit = Number.isFinite(limitParam) ? Math.min(Math.max(Math.trunc(limitParam), 1), 200) : 50;
+    const includeReport = (url.searchParams.get("include") ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .includes("report");
+
+    const rows = this.sql
+      .exec<CheckRow>(
+        "SELECT * FROM checks WHERE note_id = ? ORDER BY checked_at DESC, rowid DESC LIMIT ?",
+        noteId,
+        limit,
+      )
+      .toArray();
+
+    const checks = rows.map((row) => ({
+      id: row.id,
+      note_id: row.note_id,
+      verdict: row.verdict,
+      verified_claims: row.verified_claims,
+      total_claims: row.total_claims,
+      input_tokens: row.input_tokens,
+      requests: row.requests,
+      duration_ms: row.duration_ms,
+      checked_at: row.checked_at,
+      ...(includeReport ? { report: JSON.parse(row.report_json) } : {}),
+    }));
+
+    return Response.json({ note_id: noteId, checks });
+  }
+
   /**
    * Commit witness metadata for a blob already stored content-addressed in R2.
    * Verifies presence via BLOBS.head without streaming witness bytes through the DO.
@@ -345,10 +534,63 @@ export class GroundedDomainDO extends DurableObject<Env> {
     });
   }
 
+  private handleGetWitnesses(url: URL): Response {
+    const uri = url.searchParams.get("uri");
+    const prefix = url.searchParams.get("prefix");
+
+    if (uri) {
+      const witness = this.sql
+        .exec<WitnessRow>("SELECT * FROM witnesses WHERE uri = ?", uri)
+        .toArray()[0];
+      if (!witness) {
+        return Response.json({ error: `witness ${uri} not found` }, { status: 404 });
+      }
+      const citingNotes = this.sql
+        .exec<NoteRow>(
+          `SELECT n.* FROM notes n
+           INNER JOIN edges e ON e.note_id = n.id
+           WHERE e.witness_uri = ?
+           ORDER BY n.updated_at DESC`,
+          uri,
+        )
+        .toArray();
+      return Response.json({ witness, citing_notes: citingNotes });
+    }
+
+    const witnesses = prefix
+      ? this.sql
+          .exec<WitnessRow>(
+            "SELECT * FROM witnesses WHERE uri LIKE ? ORDER BY updated_at DESC",
+            `${prefix}%`,
+          )
+          .toArray()
+      : this.sql
+          .exec<WitnessRow>("SELECT * FROM witnesses ORDER BY updated_at DESC")
+          .toArray();
+
+    return Response.json({ witnesses });
+  }
+
+  private handleDeleteWitness(url: URL): Response {
+    const uri = url.searchParams.get("uri");
+    if (!uri) {
+      return Response.json({ error: "`uri` query param is required" }, { status: 400 });
+    }
+    const existing = this.sql
+      .exec<{ uri: string }>("SELECT uri FROM witnesses WHERE uri = ?", uri)
+      .toArray()[0];
+    if (!existing) {
+      return Response.json({ error: `witness ${uri} not found` }, { status: 404 });
+    }
+    this.sql.exec("DELETE FROM witnesses WHERE uri = ?", uri);
+    return Response.json({ deleted: true, uri });
+  }
+
   private async handleCheck(request: Request): Promise<Response> {
     const body = (await request.json().catch(() => ({}))) as {
       note_ids?: string[];
       witness_uri?: string;
+      witness_prefix?: string;
       model?: string;
     };
 
@@ -367,6 +609,17 @@ export class GroundedDomainDO extends DurableObject<Env> {
           body.witness_uri,
         )
         .toArray();
+    } else if (body.witness_prefix) {
+      const likePattern = `${body.witness_prefix}%`;
+      notes = this.sql
+        .exec<NoteRow>(
+          `SELECT DISTINCT n.* FROM notes n
+           INNER JOIN edges e ON e.note_id = n.id
+           WHERE e.witness_uri LIKE ? OR e.witness_prefix LIKE ?`,
+          likePattern,
+          likePattern,
+        )
+        .toArray();
     } else {
       notes = this.sql.exec<NoteRow>("SELECT * FROM notes").toArray();
     }
@@ -376,6 +629,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
     }
 
     const started = Date.now();
+    const modelId = body.model ?? WORKERS_AI_JEV_MODEL;
     const session = new WasmCheckSession();
     try {
       // Load all namespaces for linking.
@@ -419,12 +673,16 @@ export class GroundedDomainDO extends DurableObject<Env> {
         });
       }
 
-      // Resolve DO SQLite oracle_cache hits before draining Jev batches.
+      // Resolve DO SQLite oracle_cache hits (scoped by digest + model) before draining batches.
       const pending = session.pendingDigests();
       let cacheHits = 0;
       for (const digest of pending) {
         const cached = this.sql
-          .exec<{ answer_json: string }>("SELECT answer_json FROM oracle_cache WHERE digest = ?", digest)
+          .exec<{ answer_json: string }>(
+            "SELECT answer_json FROM oracle_cache WHERE digest = ? AND model = ?",
+            digest,
+            modelId,
+          )
           .toArray();
         if (cached[0]) {
           cacheHits += session.resolveCached(digest, cached[0].answer_json);
@@ -433,7 +691,6 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
       // Drain remaining uncached questions into same-state batches and run in parallel.
       const batches = session.drainBatches();
-      const modelId = body.model ?? WORKERS_AI_JEV_MODEL;
       const results = await Promise.all(
         batches.map(async (batch) => {
           try {
@@ -455,11 +712,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
           const accepted = session.acceptResponse(item.batch.index, item.response);
           for (const entry of accepted.resolved) {
             this.sql.exec(
-              `INSERT OR REPLACE INTO oracle_cache (digest, answer_json, model, created_at)
+              `INSERT OR REPLACE INTO oracle_cache (digest, model, answer_json, created_at)
                VALUES (?, ?, ?, ?)`,
               entry.digest,
-              JSON.stringify(entry.answer),
               modelId,
+              JSON.stringify(entry.answer),
               now,
             );
           }
@@ -490,6 +747,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
       }
 
       return Response.json({
+        model: modelId,
         cache_hits: cacheHits,
         batches_run: batches.length,
         ...settled,

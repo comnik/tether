@@ -136,18 +136,28 @@ export async function runJevSmokeTest(env: Env, options?: SmokeOptions): Promise
         headers: batch.headers,
         sent_body: batch.body,
         workers_ai_model_id: run.modelId,
+        resolved_model: run.resolvedModel,
         elapsed_ms: run.elapsedMs,
-        raw_response: run.response,
+        raw_response: run.rawResponse,
         parse_result: accepted,
       });
     }
 
-    const settled = textSession.settle(Date.now() - started);
+    let settled: unknown = null;
+    let settleError: string | null = null;
+    try {
+      settled = textSession.settle(Date.now() - started);
+    } catch (err) {
+      settleError = err instanceof Error ? err.message : String(err);
+    }
     textDiagnostics.submitted = [subA, subB];
     textDiagnostics.unique_pending_digests = pendingBeforeDrain.length;
     textDiagnostics.batch_count = batches.length;
     textDiagnostics.batches = batchRuns;
     textDiagnostics.settled = settled;
+    if (settleError) {
+      textDiagnostics.settle_error = settleError;
+    }
   } finally {
     textSession.free();
   }
@@ -185,8 +195,9 @@ export async function runJevSmokeTest(env: Env, options?: SmokeOptions): Promise
                 )
               : {},
             workers_ai_model_id: run.modelId,
+            resolved_model: run.resolvedModel,
             elapsed_ms: run.elapsedMs,
-            raw_response: run.response,
+            raw_response: run.rawResponse,
             parse_result: accepted,
           });
         } catch (err) {
@@ -201,13 +212,20 @@ export async function runJevSmokeTest(env: Env, options?: SmokeOptions): Promise
           });
         }
       }
-      const settled = imgSession.settle(Date.now() - imgStarted);
+      let settled: unknown = null;
+      let settleError: string | null = null;
+      try {
+        settled = imgSession.settle(Date.now() - imgStarted);
+      } catch (err) {
+        settleError = err instanceof Error ? err.message : String(err);
+      }
       imageDiagnostics = {
         png_bytes: redPng.byteLength,
         submitted: sub,
         batch_count: batches.length,
         batches: batchRuns,
         settled,
+        ...(settleError ? { settle_error: settleError } : {}),
       };
     } catch (err) {
       imageDiagnostics = {

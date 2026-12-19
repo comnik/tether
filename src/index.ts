@@ -1,10 +1,14 @@
 import { putContentAddressedBlob } from "./blobs";
 import { GroundedDomainDO } from "./domain-do";
-import type { Env } from "./env";
+import type { Env, WorkerExports } from "./env";
 import { runJevSmokeTest } from "./smoke";
 import { getEngineInfo } from "./wasm";
 
 export { GroundedDomainDO };
+
+function getDomainNamespace(ctx: ExecutionContext): DurableObjectNamespace<GroundedDomainDO> {
+  return (ctx as unknown as { exports: WorkerExports }).exports.GroundedDomainDO;
+}
 
 async function handleWorkerPutNote(
   request: Request,
@@ -118,8 +122,52 @@ async function handleWorkerPutWitness(
   );
 }
 
+/**
+ * Stream witness bytes directly from R2 in the stateless Worker without flowing
+ * blob bytes through GroundedDomainDO.
+ */
+async function handleWorkerGetWitnessBlob(
+  url: URL,
+  env: Env,
+  stub: DurableObjectStub<GroundedDomainDO>,
+): Promise<Response> {
+  const uri = url.searchParams.get("uri");
+  if (!uri) {
+    return Response.json({ error: "`uri` query param is required for `include=blob`" }, { status: 400 });
+  }
+  const metaUrl = new URL(url.toString());
+  metaUrl.pathname = "/witnesses";
+  metaUrl.searchParams.delete("include");
+  const metaResp = await stub.fetch(new Request(metaUrl.toString(), { method: "GET" }));
+  if (!metaResp.ok) {
+    return metaResp;
+  }
+  const data = (await metaResp.json()) as {
+    witness?: {
+      r2_key: string;
+      content_sha256: string;
+      content_type: string;
+      etag: string | null;
+    };
+  };
+  if (!data.witness) {
+    return Response.json({ error: "witness not found" }, { status: 404 });
+  }
+  const obj = await env.BLOBS.get(data.witness.r2_key);
+  if (!obj) {
+    return Response.json({ error: `blob ${data.witness.r2_key} not found in BLOBS` }, { status: 404 });
+  }
+  const headers = new Headers();
+  headers.set("content-type", data.witness.content_type || "application/octet-stream");
+  headers.set("x-content-sha256", data.witness.content_sha256);
+  if (data.witness.etag) {
+    headers.set("etag", data.witness.etag);
+  }
+  return new Response(obj.body, { status: 200, headers });
+}
+
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/health") {
@@ -141,7 +189,10 @@ export default {
           : {};
       const model = body.model ?? url.searchParams.get("model") ?? undefined;
       const stripBodyModel =
-        body.stripBodyModel ?? url.searchParams.get("stripBodyModel") === "true";
+        body.stripBodyModel ??
+        (url.searchParams.has("stripBodyModel")
+          ? url.searchParams.get("stripBodyModel") === "true"
+          : undefined);
       const includeImage =
         body.includeImage ?? url.searchParams.get("includeImage") !== "false";
 
@@ -160,20 +211,28 @@ export default {
     }
 
     // Route `/domains/:space/...` to the GroundedDomainDO for that space.
-    // Raw note/witness uploads are hashed and written to R2 here in the stateless
-    // Worker so blob bytes never flow through the Durable Object.
+    // Raw note/witness uploads and witness blob streams are handled directly
+    // against R2 here in the stateless Worker so blob bytes never flow through the DO.
     const match = url.pathname.match(/^\/domains\/([^/]+)(\/.*)?$/);
     if (match) {
       const space = decodeURIComponent(match[1]);
       const subpath = match[2] || "/status";
-      const id = env.DOMAIN_DO.idFromName(space);
-      const stub = env.DOMAIN_DO.get(id);
+      const domainNs = getDomainNamespace(ctx);
+      const id = domainNs.idFromName(space);
+      const stub = domainNs.get(id);
 
       if (request.method === "PUT" && subpath === "/notes") {
         return await handleWorkerPutNote(request, env, stub);
       }
       if (request.method === "PUT" && subpath === "/witnesses") {
         return await handleWorkerPutWitness(request, env, stub);
+      }
+      if (
+        request.method === "GET" &&
+        subpath === "/witnesses" &&
+        url.searchParams.get("include") === "blob"
+      ) {
+        return await handleWorkerGetWitnessBlob(url, env, stub);
       }
 
       const forwardUrl = new URL(request.url);
@@ -191,8 +250,13 @@ export default {
           "PUT /domains/:space/notes",
           "POST /domains/:space/notes/commit",
           "GET /domains/:space/notes?uri=...&prefix=...",
+          "GET /domains/:space/notes/:id?include=source,report",
+          "DELETE /domains/:space/notes/:id",
+          "GET /domains/:space/notes/:id/checks?limit=...&include=report",
           "PUT /domains/:space/witnesses",
           "POST /domains/:space/witnesses/commit",
+          "GET /domains/:space/witnesses?uri=...&prefix=...&include=blob",
+          "DELETE /domains/:space/witnesses?uri=...",
           "POST /domains/:space/check",
         ],
       },
