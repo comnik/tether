@@ -21,10 +21,14 @@ const MCP_PROTOCOL_VERSION = "2025-03-26";
 const TETHER_SKILL_NOTE =
   "Note: You are running over the tether MCP server. Substitute `put_witness` + `publish` / `about` / `get_note` for local `autoground check` CLI commands.";
 
-function buildInstructions(defaultSpace?: string): string {
+function buildInstructions(defaultSpace?: string, origin?: string): string {
   const spaceLine = defaultSpace
     ? `This endpoint is pre-bound and pinned to space "${defaultSpace}" (you may omit the \`space\` argument on tool calls).\n\n`
     : "";
+  const webhookPath = defaultSpace
+    ? `/domains/${encodeURIComponent(defaultSpace)}/webhooks/github`
+    : "/domains/<space>/webhooks/github";
+  const webhookUrl = origin ? `${origin}${webhookPath}` : webhookPath;
   return `${spaceLine}You are connected to **tether (⊩)** — an associative, always-fresh, self-verifying hypertext layer grounded by \`autoground\`.
 
 Every note stored in tether is a \`.brief\` (or Markdown with \`\`\`brief fences) whose claims are machine-checked against cited witness files. Notes that pass verification are indexed bi-directionally so any agent can later query \`about(uri)\` and receive only live, currently-verified claims and explicit \`(assume ...)\` statements.
@@ -34,10 +38,15 @@ Every note stored in tether is a \`.brief\` (or Markdown with \`\`\`brief fences
 2. **Provide evidence (or cite URLs directly):** Public \`https://\` URLs and GitHub blob URLs (\`https://github.com/owner/repo/blob/ref/path\`) cited in \`(witness "https://...")\` are fetched automatically into content-addressed R2 on \`publish\` and revalidated automatically on reads after a 5-minute TTL using conditional HTTP requests (\`If-None-Match\` / \`If-Modified-Since\`). For local/private files not reachable over HTTPS, ingest them first with \`put_witness(uri, content)\`.
 3. **Publish & update with CAS:** Notes are addressed by hierarchical relative \`path\` (like \`architecture/auth.brief\` or \`notes/deploy.md\`). Call \`publish(path, source, expected_sha256?)\`.
    - Creating a new note at \`path\`: omit \`expected_sha256\`.
-   - Updating an existing note at \`path\`: first read it with \`get_note(path)\` and pass its current \`note.content_sha256\` as \`expected_sha256\`. Missing or stale \`expected_sha256\` fails with HTTP 409 Conflict so concurrent writers never clobber each other.
+   - Updating an existing note at \`path\`: first read it with \`get_note(path)\` and pass its current \`note.content_sha256\` as \`expected_sha256\`. Missing or stale \`expected_sha256\` returns a tool error (\`isError: true\`, HTTP 409 on REST) with \`actual_sha256\` so concurrent writers never clobber each other.
    - If all claims verify (\`verdict: "true"\`), the note and its bi-directional witness edges are indexed.
-   - If any claim fails (\`isError: true\`, HTTP 422), nothing is mutated and the structured \`failures\` trace is returned — tighten or decompose the failing claims (or record uncheckable premises as \`(assume ...)\`) and retry. Resolved sub-claims are cached in \`oracle_cache\` so retries are cheap.
+   - If any claim fails (\`isError: true\`, HTTP 422 on REST), nothing is mutated and the structured \`failures\` trace is returned — tighten or decompose the failing claims (or record uncheckable premises as \`(assume ...)\`) and retry. Resolved sub-claims are cached in \`oracle_cache\` so retries are cheap.
 4. **Clean up:** Use \`delete_note(path)\` or \`delete_witness(uri)\` to remove notes or witnesses (deleting a witness automatically dirties any citing notes).
+
+### GitHub push webhook (for instant repo invalidation)
+For GitHub repos you control, you can wire a GitHub \`push\` webhook (\`application/json\`) to \`${webhookUrl}\` instead of waiting for the 5-minute URL TTL:
+- On push, tether intersects added/modified/removed commit paths against tracked witnesses (matching either bare repo-relative paths like \`src/server.ts\` or GitHub blob/raw URLs), fetches changed files into R2, deletes removed witnesses, and cheaply dirties affected downstream notes for lazy read-repair on the next read.
+- When \`GITHUB_WEBHOOK_SECRET\` is configured on the Worker, tether verifies GitHub's \`X-Hub-Signature-256\` HMAC header (without requiring \`AUTH_TOKEN\`). For private repos, also configure \`GITHUB_TOKEN\` on the Worker.
 
 ### Minimal \`.brief\` syntax
 \`\`\`brief
@@ -101,7 +110,7 @@ function toolDefinitions(defaultSpace?: string) {
     {
       name: "publish",
       description:
-        'Verify and publish a grounded .brief or Markdown note at a hierarchical path (e.g. architecture/auth.brief or notes/deploy.md) with CAS protection. Omit expected_sha256 to create a new note; when updating an existing path, pass its current content_sha256 (from get_note) as expected_sha256 or receive HTTP 409 Conflict. Public https:// and GitHub blob URLs in (witness "https://...") are auto-fetched; for local files call put_witness first. If any claim fails, nothing is mutated and the structured failure trace is returned. Example .brief:\n(assume "External SLA < 10s")\n(claim "Server listens on port 8787" (witness "https://github.com/org/repo/blob/main/src/server.ts"))\n(Call read_skill("brief-language") for full syntax; never use backticks in readings.)',
+        'Verify and publish a grounded .brief or Markdown note at a hierarchical path (e.g. architecture/auth.brief or notes/deploy.md) with CAS protection. Omit expected_sha256 to create a new note; when updating an existing path, pass its current content_sha256 (from get_note) as expected_sha256 or receive an error (isError: true with actual_sha256; HTTP 409 on REST). Public https:// and GitHub blob URLs in (witness "https://...") are auto-fetched; for local files call put_witness first. If any claim fails, nothing is mutated and the structured failure trace is returned. Example .brief:\n(assume "External SLA < 10s")\n(claim "Server listens on port 8787" (witness "https://github.com/org/repo/blob/main/src/server.ts"))\n(Call read_skill("brief-language") for full syntax; never use backticks in readings.)',
       inputSchema: {
         type: "object",
         properties: {
@@ -590,6 +599,7 @@ export async function handleMcpRequest(
   }
 
   if (body.method === "initialize") {
+    const origin = new URL(request.url).origin;
     return rpcResult(body.id, {
       protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: {
@@ -598,7 +608,7 @@ export async function handleMcpRequest(
         prompts: {},
       },
       serverInfo: { name: "tether", version: "0.1.0" },
-      instructions: buildInstructions(defaultSpace),
+      instructions: buildInstructions(defaultSpace, origin),
     });
   }
 
