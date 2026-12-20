@@ -44,7 +44,7 @@
     (witness "../../src/domain-do.ts"))
   (claim "POST /notes/commit (used by REST PUT /domains/:space/notes) enforces checkCas, upserts notes with dirty set to 1, increments dirty_gen on update, and replaces edges without running oracle verification"
     (witness "../../src/domain-do.ts" "../../src/index.ts"))
-  (claim "MCP exposes check-gated publish (forwarding expected_sha256) and does not expose unchecked PUT /notes commit"
+  (claim "src/mcp.ts exposes a publish tool that posts to /notes/publish (forwarding expected_sha256 when provided) and exposes no tool that posts to /notes/commit"
     (witness "../../src/mcp.ts"))
 
   (claim "POST /notes/publish and POST /notes/commit enforce CAS via checkCas: passing publish stores a clean verified note (or dirty if inputs mutated mid-flight), failed publish returns HTTP 422 without modifying notes, edges, or checks, and commit stores a dirty note"

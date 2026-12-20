@@ -137,7 +137,7 @@
   (claim "POST /notes/commit reads the committed brief text from BLOBS.get to inspect it against stored namespaces, upserts notes, and replaces the note's rows in edges"
     (witness "../../src/domain-do.ts"))
 
-  (claim "Ingested brief and witness upload bytes never flow through GroundedDomainDO: R2 writes occur outside the DO and the DO commits only content-addressed metadata"
+  (claim "GroundedDomainDO never calls BLOBS.put and exposes no HTTP route accepting raw note source or witness payload bytes; uploads in src/index.ts write blobs to R2 via putContentAddressedBlob outside the DO and forward only content-addressed metadata"
     (and
       "BLOBS is bound to an R2 bucket in cloudflare.config.ts"
       "putContentAddressedBlob hashes the space name and payload bytes with SHA-256, checks bucket.head for spaces/<space_sha256>/sha256/<content_sha256>, and writes via bucket.put only on a miss"
@@ -145,6 +145,7 @@
       "In src/index.ts, PUT /domains/:space/witnesses accepts JSON text or base64 or raw binary with a uri query parameter, stores bytes in env.BLOBS via putContentAddressedBlob, and sends only metadata without content to POST /witnesses/commit on the DO"
       "GroundedDomainDO never calls BLOBS.put"
       "GroundedDomainDO exposes no HTTP route that accepts raw note source or witness payload bytes, handling ingestion exclusively via POST /notes/commit, POST /notes/publish, and POST /witnesses/commit"
+      "POST /notes/commit, POST /notes/publish, and POST /witnesses/commit enforce that r2_key matches spaces/<space_sha256>/sha256/<content_sha256> and matches x-tether-space-hash when provided"
       "POST /witnesses/commit checks blob existence with BLOBS.head without reading witness bytes and upserts the witnesses table")))
 
 ;; ── 4. Invariant: Domain Spaces Are Isolated ─────────────────────────────────
@@ -154,7 +155,7 @@
     (witness "../../src/index.ts"))
   (claim "src/mcp.ts resolves GroundedDomainDO via idFromName(space) and exposes no tool, resource, or prompt to list spaces"
     (witness "../../src/mcp.ts"))
-  (claim "When handleMcpRequest is invoked with defaultSpace, tool calls passing a different space argument are rejected with isError true"
+  (claim "In src/mcp.ts, handleMcpRequest passes defaultSpace to callTool, which rejects any space-scoped tool call (all tools other than read_skill) whose space argument differs from defaultSpace with isError true"
     (witness "../../src/mcp.ts"))
   (claim "GroundedDomainDO stores notes, edges, witnesses, checks, and oracle_cache in its own per-instance SQLite storage via ctx.storage.sql"
     (witness "../../src/domain-do.ts"))
@@ -165,7 +166,7 @@
     (and
       "src/index.ts routes /domains/:space requests to GroundedDomainDO via idFromName(space) and exposes no route to list spaces"
       "src/mcp.ts resolves GroundedDomainDO via idFromName(space) and exposes no tool, resource, or prompt to list spaces"
-      "When handleMcpRequest is invoked with defaultSpace, tool calls passing a different space argument are rejected with isError true"
+      "In src/mcp.ts, handleMcpRequest passes defaultSpace to callTool, which rejects any space-scoped tool call (all tools other than read_skill) whose space argument differs from defaultSpace with isError true"
       "GroundedDomainDO stores notes, edges, witnesses, checks, and oracle_cache in its own per-instance SQLite storage via ctx.storage.sql"
       "putContentAddressedBlob hashes the space name and payload bytes with SHA-256, checks bucket.head for spaces/<space_sha256>/sha256/<content_sha256>, and writes via bucket.put only on a miss"
       "POST /notes/commit, POST /notes/publish, and POST /witnesses/commit enforce that r2_key matches spaces/<space_sha256>/sha256/<content_sha256> and matches x-tether-space-hash when provided"
