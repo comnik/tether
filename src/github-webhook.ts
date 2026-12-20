@@ -157,7 +157,7 @@ export async function handleGitHubWebhook(
     for (const uri of matchedUris) {
       const rawUrl = `https://raw.githubusercontent.com/${repoFullName}/${commitSha}/${relPath}`;
       const outcome = await syncUrlWitness(uri, env, stub, {
-        refresh: true,
+        forceFetch: true,
         overrideFetchUrl: rawUrl,
         overrideEtag: commitSha,
       });

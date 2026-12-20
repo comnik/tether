@@ -55,7 +55,7 @@
 (claim "GroundedDomainDO never calls BLOBS.put"
   (witness "../../src/domain-do.ts"))
 
-(claim "POST /notes/commit validates that r2_key matches sha256/<content_sha256> and returns HTTP 404 if the blob is missing from BLOBS"
+(claim "POST /notes/commit validates that r2_key matches sha256/<content_sha256>, enforces CAS via checkCas, and returns HTTP 404 if the blob is missing from BLOBS"
   (witness "../../src/domain-do.ts"))
 
 (claim "POST /notes/commit loads other stored namespaces, runs inspectBrief on the brief text from BLOBS.get, upserts notes, and replaces the note's rows in edges"

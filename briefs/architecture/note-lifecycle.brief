@@ -12,7 +12,7 @@
 (name inflightRepairs)
 (name repairDirtyBatch)
 (name syncUrlWitness)
-(name refreshTrackedUrlWitnesses)
+(name ensureFreshUrlWitnesses)
 (name handleGitHubWebhook)
 
 ;; ── 1. Note States & Representation ──────────────────────────────────────────
@@ -66,8 +66,8 @@
     (witness "../../src/domain-do.ts"))
   (claim "handleGitHubWebhook fetches added or modified tracked witness files via syncUrlWitness and deletes removed witnesses, dirtying citing notes lazily without triggering immediate revalidation"
     (witness "../../src/github-webhook.ts"))
-  (claim "On reads with refresh=true (about, notes, or get_note), refreshTrackedUrlWitnesses issues conditional If-None-Match requests and commits to POST /witnesses/commit only when the remote server does not return HTTP 304"
-    (witness "../../src/fetch-witness.ts" "../../src/index.ts" "../../src/mcp.ts"))
+  (claim "On reads (about, notes, or get_note), ensureFreshUrlWitnesses claims expired https witnesses past the 5-minute TTL via POST /witnesses/claim-expired with DO single-flight coalescing, issues conditional If-None-Match or If-Modified-Since requests, touches checked_at on HTTP 304 or fail-open error backoff, and commits to POST /witnesses/commit on HTTP 200"
+    (witness "../../src/fetch-witness.ts" "../../src/domain-do.ts" "../../src/index.ts" "../../src/mcp.ts"))
 
   (claim "External witness mutations invalidate only notes citing the changed or deleted witness URI via dirtyNotesForWitness, skipping invalidation on unchanged content hashes"
     (and
@@ -75,7 +75,7 @@
       "dirtyNotesForWitness sets dirty to 1 and increments dirty_gen for every note having an edge referencing that witness_uri"
       "DELETE /witnesses removes the witness row and always calls dirtyNotesForWitness for the deleted uri"
       "handleGitHubWebhook fetches added or modified tracked witness files via syncUrlWitness and deletes removed witnesses, dirtying citing notes lazily without triggering immediate revalidation"
-      "On reads with refresh=true (about, notes, or get_note), refreshTrackedUrlWitnesses issues conditional If-None-Match requests and commits to POST /witnesses/commit only when the remote server does not return HTTP 304")))
+      "On reads (about, notes, or get_note), ensureFreshUrlWitnesses claims expired https witnesses past the 5-minute TTL via POST /witnesses/claim-expired with DO single-flight coalescing, issues conditional If-None-Match or If-Modified-Since requests, touches checked_at on HTTP 304 or fail-open error backoff, and commits to POST /witnesses/commit on HTTP 200")))
 
 ;; ── 4. Invalidation from Other Briefs in the Tether ──────────────────────────
 
@@ -91,7 +91,7 @@
   (claim "dirtyDependentNotes sets dirty to 1 and increments dirty_gen for all other notes in the space where has_requires is 1"
     (witness "../../src/domain-do.ts"))
 
-  (claim "POST /notes/publish, POST /notes/commit, and DELETE /notes/:id call dirtyDependentNotes when a namespaced note is created, updated with a changed content_sha256, or deleted, marking other notes with has_requires set to 1 dirty and incrementing dirty_gen"
+  (claim "Creating or updating a namespaced note with a changed content_sha256 via POST /notes/publish or POST /notes/commit, or deleting a namespaced note via DELETE /notes/:id, calls dirtyDependentNotes to mark other notes with has_requires set to 1 dirty and increment dirty_gen"
     (and
       "Both POST /notes/commit and POST /notes/publish set has_requires to 1 when the note source contains :require and 0 otherwise"
       "When a note with a non-null prior or new namespace is created or updated with a changed content_sha256, POST /notes/publish and POST /notes/commit call dirtyDependentNotes excluding the written note"

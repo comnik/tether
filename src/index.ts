@@ -2,9 +2,9 @@ import { putContentAddressedBlob } from "./blobs";
 import { GroundedDomainDO } from "./domain-do";
 import type { Env, WorkerExports } from "./env";
 import {
+  ensureFreshUrlWitnesses,
   ensureUrlWitnesses,
   extractCitedUrls,
-  refreshTrackedUrlWitnesses,
 } from "./fetch-witness";
 import { handleGitHubWebhook } from "./github-webhook";
 import { WORKERS_AI_JEV_MODEL } from "./jev";
@@ -101,7 +101,6 @@ async function handleWorkerPublishNote(
     expected_sha256?: string | null;
     is_markdown?: boolean;
     model?: string;
-    refresh?: boolean;
   };
   if (!body.id || typeof body.source !== "string") {
     return Response.json({ error: "`id` and `source` are required" }, { status: 400 });
@@ -113,7 +112,7 @@ async function handleWorkerPublishNote(
   // so URL witnesses work with zero prior put_witness calls and zero blob bytes in the DO.
   const citedUrls = extractCitedUrls(body.source);
   if (citedUrls.length > 0) {
-    await ensureUrlWitnesses(citedUrls, env, stub, { refresh: Boolean(body.refresh) });
+    await ensureUrlWitnesses(citedUrls, env, stub);
   }
 
   const bytes = new TextEncoder().encode(body.source);
@@ -360,15 +359,27 @@ export default {
       if (request.method === "POST" && subpath === "/publish") {
         return await handleWorkerPublishNote(request, env, stub);
       }
-      if (
-        request.method === "GET" &&
-        url.searchParams.get("refresh") === "true" &&
-        (subpath === "/about" || subpath === "/notes" || subpath.startsWith("/notes/"))
-      ) {
-        await refreshTrackedUrlWitnesses(env, stub, {
+      if (request.method === "GET" && subpath === "/about") {
+        await ensureFreshUrlWitnesses(env, stub, {
           witness_uri: url.searchParams.get("uri") ?? undefined,
           witness_prefix: url.searchParams.get("prefix") ?? undefined,
         });
+      } else if (
+        request.method === "GET" &&
+        subpath === "/notes" &&
+        url.searchParams.get("repair") !== "false"
+      ) {
+        await ensureFreshUrlWitnesses(env, stub, {
+          witness_uri: url.searchParams.get("uri") ?? undefined,
+          witness_prefix: url.searchParams.get("prefix") ?? undefined,
+        });
+      } else if (request.method === "GET") {
+        const noteMatch = subpath.match(/^\/notes\/([^/]+)$/);
+        if (noteMatch) {
+          await ensureFreshUrlWitnesses(env, stub, {
+            note_id: decodeURIComponent(noteMatch[1]),
+          });
+        }
       }
       if (request.method === "PUT" && subpath === "/witnesses") {
         return await handleWorkerPutWitness(request, env, stub);
@@ -398,12 +409,12 @@ export default {
           "POST /domains/:space/mcp",
           "GET /domains/:space/status",
           "POST /domains/:space/publish",
-          "GET /domains/:space/about?uri=...&prefix=...&refresh=true",
+          "GET /domains/:space/about?uri=...&prefix=...",
           "POST /domains/:space/webhooks/github",
           "PUT /domains/:space/notes",
           "POST /domains/:space/notes/commit",
-          "GET /domains/:space/notes?uri=...&prefix=...&refresh=true",
-          "GET /domains/:space/notes/:id?include=source,report&refresh=true",
+          "GET /domains/:space/notes?uri=...&prefix=...",
+          "GET /domains/:space/notes/:id?include=source,report",
           "DELETE /domains/:space/notes/:id",
           "GET /domains/:space/notes/:id/checks?limit=...&include=report",
           "PUT /domains/:space/witnesses",

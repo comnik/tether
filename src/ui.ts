@@ -61,7 +61,6 @@ export function renderWebUi(initialSpace = "demo"): Response {
       <input id="filter-input" placeholder="filter uri or prefix..." aria-label="Filter URI or prefix" />
       <input id="token-input" type="password" placeholder="Bearer AUTH_TOKEN" class="hidden" aria-label="Auth token" />
       <button id="btn-load" class="primary">Load</button>
-      <button id="btn-refresh">Refresh URLs</button>
     </div>
   </header>
 
@@ -126,14 +125,13 @@ export function renderWebUi(initialSpace = "demo"): Response {
       return '<span class="pill ' + cls + '">' + esc(v) + "</span>";
     }
 
-    async function loadAll(refreshUrls = false) {
+    async function loadAll() {
       showError("");
       const space = encodeURIComponent(spaceEl.value.trim() || "demo");
       const filter = filterEl.value.trim();
       const q = filter ? (filter.includes("://") || filter.includes(".") ? "?uri=" : "?prefix=") + encodeURIComponent(filter) : "";
-      const aboutQuery = refreshUrls ? (q ? q + "&refresh=true" : "?refresh=true") : q;
       try {
-        const about = await api("/domains/" + space + "/about" + aboutQuery);
+        const about = await api("/domains/" + space + "/about" + q);
         const [status, notes, witnesses] = await Promise.all([
           api("/domains/" + space + "/status"),
           api("/domains/" + space + "/notes" + q),
@@ -232,18 +230,7 @@ export function renderWebUi(initialSpace = "demo"): Response {
       });
     });
 
-    document.getElementById("btn-load").addEventListener("click", () => loadAll(false));
-    document.getElementById("btn-refresh").addEventListener("click", async () => {
-      const btn = document.getElementById("btn-refresh");
-      btn.disabled = true;
-      btn.textContent = "Refreshing...";
-      try {
-        await loadAll(true);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Refresh URLs";
-      }
-    });
+    document.getElementById("btn-load").addEventListener("click", loadAll);
 
     fetch("/health").then((r) => r.json()).then((h) => {
       engineMetaEl.textContent = h.engine?.default_model ? "core " + h.engine.default_model : "";

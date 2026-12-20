@@ -3,7 +3,7 @@
 ## Sub-features
 
 - **Check-gated CAS publish (`POST /domains/:space/publish` / MCP `publish`):** Enforces compare-and-swap via `expected_sha256` (omitted on create, required to match current `content_sha256` on update; HTTP `409 Conflict` on mismatch) and verifies the brief before indexing it. If any claim fails verification, returns HTTP `422` (`isError: true` in MCP) with a structured `failures` trace without modifying `notes` or `edges`. If all claims pass (`verdict === "true"`), re-checks CAS atomically and indexes `notes`, bi-directional `edges`, and `checks`.
-- **Always-fresh grounded lookup (`GET /domains/:space/about` / MCP `about`):** Repairs any dirty matching notes via single-flight `ensureFresh` before returning **only currently-verified claims** (`value === "true"` and not assumed) plus explicit `(assume ...)` statements, while listing drifted notes separately. Optional `refresh: true` refreshes tracked `https://` URL witnesses via `If-None-Match`.
+- **Always-fresh grounded lookup (`GET /domains/:space/about` / MCP `about`):** Automatically revalidates any expired `https://` URL witnesses in scope (5-minute sync TTL) and repairs any dirty matching notes via single-flight `ensureFresh` before returning **only currently-verified claims** (`value === "true"` and not assumed) plus explicit `(assume ...)` statements, while listing drifted notes separately.
 - **Streamable HTTP MCP (`POST /mcp`, `POST /domains/:space/mcp`):** Exposes tools (`publish`, `about`, `put_witness`, `list_notes`, `get_note`, `delete_note`, `list_witnesses`, `delete_witness`, `status`, `read_skill`), `initialize.instructions`, MCP Resources (`tether://skills/<name>`), and MCP Prompts for bundled `autoground` skills over JSON-RPC 2.0 (`protocolVersion: "2025-03-26"`), protected by the same `AUTH_TOKEN` Bearer middleware.
 
 <!--
@@ -16,7 +16,7 @@
 (claim "POST /notes/publish enforces CAS via checkCas both before verification and before SQLite commit, returning HTTP 409 on conflict"
   (witness "../../src/domain-do.ts"))
 
-(claim "POST /notes/publish returns HTTP 422 with published false and structured failures when report.verdict is not true, without inserting into notes, edges, or checks"
+(claim "When report.verdict is not true in POST /notes/publish, it returns HTTP 422 with published false and structured failures without modifying notes, edges, or checks"
   (witness "../../src/domain-do.ts"))
 
 (claim "POST /notes/publish upserts notes, replaces edges, and inserts a row into checks when report.verdict is true"
@@ -33,8 +33,8 @@
 ## How to reach it
 
 - HTTP endpoints:
-  - `POST /domains/:space/publish` (`{ id, path?, source, expected_sha256?, is_markdown?, model?, refresh? }`)
-  - `GET /domains/:space/about` (`?uri=<exact>`, `?prefix=<dir/>`, `?refresh=true`)
+  - `POST /domains/:space/publish` (`{ id, path?, source, expected_sha256?, is_markdown?, model? }`)
+  - `GET /domains/:space/about` (`?uri=<exact>`, `?prefix=<dir/>`)
 - Streamable HTTP MCP endpoints:
   - `POST /mcp` (tools require `space` argument)
   - `POST /domains/:space/mcp` (pre-binds and pins `space` to `:space`)

@@ -209,7 +209,7 @@
 (detail
   (claim "POST /witnesses/commit dirties citing notes via dirtyNotesForWitness only when content_sha256 changes, and DELETE /witnesses dirties citing notes"
     (witness "../../src/domain-do.ts"))
-  (claim "Creating, updating, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
+  (claim "Creating, updating with a changed content_sha256, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
     (witness "../../src/domain-do.ts"))
   (claim "GroundedDomainDO, src/index.ts, and src/mcp.ts expose no /check or /recheck route or tool; reads at GET /about, GET /notes, GET /notes/:id, and GET /status call ensureFresh to repair dirty notes on demand"
     (witness "../../src/domain-do.ts" "../../src/index.ts" "../../src/mcp.ts"))
@@ -225,7 +225,7 @@
   (claim "Tether keeps reads fresh via downstream dirtying and single-flight read-repair, enforces CAS on note writes, and exposes no manual check or recheck API"
     (and
       "POST /witnesses/commit dirties citing notes via dirtyNotesForWitness only when content_sha256 changes, and DELETE /witnesses dirties citing notes"
-      "Creating, updating, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
+      "Creating, updating with a changed content_sha256, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
       "GroundedDomainDO, src/index.ts, and src/mcp.ts expose no /check or /recheck route or tool; reads at GET /about, GET /notes, GET /notes/:id, and GET /status call ensureFresh to repair dirty notes on demand"
       "ensureFresh uses the per-note inflightRepairs map keyed by note id and dirty_gen so concurrent readers coalesce onto a single repairDirtyBatch promise"
       "repairDirtyBatch loads namespaces and available cited witness blobs into one WasmCheckSession, resolves oracle_cache hits before running drained batches in parallel with runJevBatch, persists newly resolved answers and checks, and clears dirty only when dirty_gen still matches"

@@ -2,9 +2,9 @@ import { putContentAddressedBlob } from "./blobs";
 import type { GroundedDomainDO } from "./domain-do";
 import type { Env, WorkerExports } from "./env";
 import {
+  ensureFreshUrlWitnesses,
   ensureUrlWitnesses,
   extractCitedUrls,
-  refreshTrackedUrlWitnesses,
 } from "./fetch-witness";
 import { BUNDLED_SKILLS, findSkill, findSkillByUri } from "./skills";
 
@@ -30,7 +30,7 @@ Every note stored in tether is a \`.brief\` (or Markdown with \`\`\`brief fences
 
 ### Core workflow
 1. **Check what is already known (always fresh):** Call \`about(uri)\` or \`about(prefix)\` (or \`list_notes\`, \`get_note(id)\` for full source, or \`list_witnesses\`) before exploring from scratch. Whenever a witness or upstream namespace changes, downstream notes are cheaply marked dirty and automatically re-verified on the next read (coalesced single-flight across concurrent readers) — there is no manual recheck step.
-2. **Provide evidence (or cite URLs directly):** Public \`https://\` URLs and GitHub blob URLs (\`https://github.com/owner/repo/blob/ref/path\`) cited in \`(witness "https://...")\` are fetched automatically into content-addressed R2 on \`publish\`. For local/private files not reachable over HTTPS, ingest them first with \`put_witness(uri, content)\`. Pass \`refresh: true\` to \`about\` or \`get_note\` to conditionally re-fetch external \`https://\` URLs via \`If-None-Match\`.
+2. **Provide evidence (or cite URLs directly):** Public \`https://\` URLs and GitHub blob URLs (\`https://github.com/owner/repo/blob/ref/path\`) cited in \`(witness "https://...")\` are fetched automatically into content-addressed R2 on \`publish\` and revalidated automatically on reads after a 5-minute TTL using conditional HTTP requests (\`If-None-Match\` / \`If-Modified-Since\`). For local/private files not reachable over HTTPS, ingest them first with \`put_witness(uri, content)\`.
 3. **Publish & update with CAS:** Call \`publish(id, source, path?, expected_sha256?)\`.
    - Creating a new note \`id\`: omit \`expected_sha256\`.
    - Updating an existing note \`id\`: first read it with \`get_note(id)\` and pass its current \`note.content_sha256\` as \`expected_sha256\`. Missing or stale \`expected_sha256\` fails with HTTP 409 Conflict so concurrent writers never clobber each other.
@@ -114,7 +114,6 @@ function toolDefinitions(defaultSpace?: string) {
           },
           path: { type: "string", description: "Optional logical path (e.g. briefs/auth.brief)." },
           is_markdown: { type: "boolean", description: "Treat source as Markdown containing brief fences." },
-          refresh: { type: "boolean", description: "Force conditional If-None-Match refresh on cited https:// witnesses." },
           model: { type: "string", description: "Optional Workers AI Jev model id override." },
         },
         required: [...reqSpace, "id", "source"],
@@ -130,10 +129,6 @@ function toolDefinitions(defaultSpace?: string) {
           space: spaceProp,
           uri: { type: "string", description: "Exact witness URI (e.g. src/server.ts)." },
           prefix: { type: "string", description: "Witness path prefix (e.g. src/auth)." },
-          refresh: {
-            type: "boolean",
-            description: "Conditionally re-fetch tracked https:// URL witnesses via If-None-Match before reading.",
-          },
         },
         required: [...reqSpace],
       },
@@ -184,10 +179,6 @@ function toolDefinitions(defaultSpace?: string) {
           include_report: {
             type: "boolean",
             description: "Include the full latest verification report JSON (default false).",
-          },
-          refresh: {
-            type: "boolean",
-            description: "Conditionally re-fetch tracked https:// URL witnesses via If-None-Match before reading.",
           },
         },
         required: [...reqSpace, "id"],
@@ -326,7 +317,7 @@ async function callTool(
       typeof args.is_markdown === "boolean" ? args.is_markdown : notePath.endsWith(".md");
     const citedUrls = extractCitedUrls(source);
     if (citedUrls.length > 0) {
-      await ensureUrlWitnesses(citedUrls, env, stub, { refresh: Boolean(args.refresh) });
+      await ensureUrlWitnesses(citedUrls, env, stub);
     }
     const stored = await putContentAddressedBlob(
       env.BLOBS,
@@ -359,12 +350,10 @@ async function callTool(
   if (name === "about") {
     const uri = typeof args.uri === "string" && args.uri ? args.uri : undefined;
     const prefix = typeof args.prefix === "string" && args.prefix ? args.prefix : undefined;
-    if (args.refresh === true) {
-      await refreshTrackedUrlWitnesses(env, stub, {
-        witness_uri: uri,
-        witness_prefix: prefix,
-      });
-    }
+    await ensureFreshUrlWitnesses(env, stub, {
+      witness_uri: uri,
+      witness_prefix: prefix,
+    });
     const u = new URL("https://tether.internal/about");
     if (uri) u.searchParams.set("uri", uri);
     if (prefix) u.searchParams.set("prefix", prefix);
@@ -413,9 +402,15 @@ async function callTool(
   }
 
   if (name === "list_notes") {
+    const uri = typeof args.uri === "string" && args.uri ? args.uri : undefined;
+    const prefix = typeof args.prefix === "string" && args.prefix ? args.prefix : undefined;
+    await ensureFreshUrlWitnesses(env, stub, {
+      witness_uri: uri,
+      witness_prefix: prefix,
+    });
     const u = new URL("https://tether.internal/notes");
-    if (typeof args.uri === "string" && args.uri) u.searchParams.set("uri", args.uri);
-    if (typeof args.prefix === "string" && args.prefix) u.searchParams.set("prefix", args.prefix);
+    if (uri) u.searchParams.set("uri", uri);
+    if (prefix) u.searchParams.set("prefix", prefix);
     const resp = await stub.fetch(new Request(u.toString(), { method: "GET" }));
     return {
       isError: !resp.ok,
@@ -431,9 +426,7 @@ async function callTool(
         content: [{ type: "text", text: JSON.stringify({ error: "`id` is required" }) }],
       };
     }
-    if (args.refresh === true) {
-      await refreshTrackedUrlWitnesses(env, stub);
-    }
+    await ensureFreshUrlWitnesses(env, stub, { note_id: id });
     const includes: string[] = [];
     if (args.include_source !== false) includes.push("source");
     if (args.include_report === true) includes.push("report");

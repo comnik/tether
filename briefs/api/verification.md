@@ -28,9 +28,9 @@
 ## How to reach it
 
 - Automatic on every read:
-  - `GET /domains/:space/about` (optional `?uri=`, `?prefix=`, `?refresh=true`)
-  - `GET /domains/:space/notes` (optional `?uri=`, `?prefix=`, `?refresh=true`, `?repair=false`)
-  - `GET /domains/:space/notes/:id` (optional `?include=source,report`, `?refresh=true`)
+  - `GET /domains/:space/about` (optional `?uri=`, `?prefix=`)
+  - `GET /domains/:space/notes` (optional `?uri=`, `?prefix=`, `?repair=false`)
+  - `GET /domains/:space/notes/:id` (optional `?include=source,report`)
   - `GET /domains/:space/status` (also the default subpath for bare `GET /domains/:space`; optional `?repair=false`)
 - History: `GET /domains/:space/notes/:id/checks` (optional `?limit=`, `?include=report`)
 
@@ -71,7 +71,7 @@
 
 - Missing witness blobs in `witnesses` or `BLOBS` are skipped when hydrating `MemoryUniverse` so `autoground` records a structured `missing_file` failure in the report; by contrast, a missing R2 blob for a target *note* throws an error (HTTP `400`).
 - Transport errors from `runJevBatch` do not abort sibling batches — they call `session.failBatch(index, error)` so each failed batch propagates cleanly through `settle()`.
-- For remote `https://` URL witnesses that change externally without a webhook, pass `?refresh=true` (or MCP `refresh: true`) on `about` / `get_note` to trigger conditional `If-None-Match` checks before read-repair.
+- For remote `https://` URL witnesses that change externally without a webhook, reads (`about`, `notes`, `get_note`) automatically revalidate expired URLs after a 5-minute TTL using conditional `If-None-Match` / `If-Modified-Since` requests coordinated single-flight via `POST /witnesses/claim-expired`.
 
 <!--
 ```brief

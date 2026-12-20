@@ -4,7 +4,7 @@
 
 - **Content-addressed witness ingestion (`PUT /domains/:space/witnesses`):** Accepts UTF-8 text, base64-encoded binary (e.g. PNG/JPEG images), or raw binary bodies, stores them under `sha256/<digest>` in R2 via the stateless Worker, and commits metadata (`uri`, `r2_key`, `etag`, `content_sha256`, `byte_length`, `content_type`) to DO SQLite.
 - **Witness lookup & streaming (`GET /domains/:space/witnesses`):** Lists tracked witnesses (optionally filtered by `?prefix=`) or fetches a single witness by `?uri=<exact>` along with citing notes; `?include=blob` streams raw bytes directly from R2 in the stateless Worker without passing bytes through the DO.
-- **Auto-fetched `https://` & GitHub URL witnesses:** On `publish` (HTTP or MCP), any `https://` URL cited in `(witness "https://...")` is automatically fetched in the stateless edge Worker (`github.com/<owner>/<repo>/blob/<ref>/<path>` rewritten to `raw.githubusercontent.com`), stored content-addressed in R2, and committed to `GroundedDomainDO` with its `ETag` (optional `GITHUB_TOKEN` supports private repos). Passing `refresh=true` on reads (`about`, `get_note`) runs conditional `If-None-Match` refreshes (`304 Not Modified` skips re-download).
+- **Auto-fetched `https://` & GitHub URL witnesses (with automatic 5-minute sync TTL):** On `publish` (HTTP or MCP), any `https://` URL cited in `(witness "https://...")` is automatically fetched in the stateless edge Worker (`github.com/<owner>/<repo>/blob/<ref>/<path>` rewritten to `raw.githubusercontent.com`), stored content-addressed in R2, and committed to `GroundedDomainDO` with its `ETag`, `Last-Modified`, and `checked_at` timestamp (optional `GITHUB_TOKEN` supports private repos). On reads (`about`, `notes`, `get_note`), any tracked `https://` witness in scope past its 5-minute TTL is revalidated automatically via DO-coordinated single-flight claiming (`POST /witnesses/claim-expired`) and conditional `If-None-Match` / `If-Modified-Since` requests (`304 Not Modified` bumps `checked_at` via `POST /witnesses/touch`; errors fail-open with a 30s backoff).
 - **GitHub push webhook (`POST /domains/:space/webhooks/github`):** Verifies `X-Hub-Signature-256` when `GITHUB_WEBHOOK_SECRET` is configured, fetches modified cited files from the pushed commit directly into R2, and deletes removed witness URIs — cheaply dirtying affected downstream notes for lazy read-repair on the next read.
 
 <!--
@@ -23,7 +23,7 @@
 (claim "DELETE /domains/:space/witnesses?uri=... removes the witness row from the witnesses table in GroundedDomainDO"
   (witness "../../src/index.ts" "../../src/domain-do.ts"))
 
-(claim "src/fetch-witness.ts enforces https-only URLs, blocks localhost and private IPv4/IPv6 ranges, rewrites GitHub blob URLs to raw.githubusercontent.com, uses If-None-Match on refresh, and writes fetched bytes to env.BLOBS via putContentAddressedBlob"
+(claim "src/fetch-witness.ts enforces https-only URLs, blocks localhost and private IPv4/IPv6 ranges, rewrites GitHub blob URLs to raw.githubusercontent.com, uses conditional If-None-Match and If-Modified-Since requests on 5-minute TTL expiry, and writes fetched bytes to env.BLOBS via putContentAddressedBlob"
   (witness "../../src/fetch-witness.ts"))
 
 (claim "handleGitHubWebhook verifies X-Hub-Signature-256 when GITHUB_WEBHOOK_SECRET is set, updates or removes matched tracked witnesses, and returns dirtied_note_ids for lazy read-repair without eagerly calling recheck"

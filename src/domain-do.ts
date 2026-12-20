@@ -62,11 +62,16 @@ type WitnessRow = {
   uri: string;
   r2_key: string;
   etag: string | null;
+  last_modified: string | null;
   content_sha256: string;
   byte_length: number;
   content_type: string;
   updated_at: number;
+  checked_at: number;
 };
+
+const DEFAULT_URL_WITNESS_TTL_MS = 5 * 60 * 1000;
+const URL_REFRESH_CLAIM_TIMEOUT_MS = 20_000;
 
 type CheckRow = {
   id: string;
@@ -89,6 +94,14 @@ export class GroundedDomainDO extends DurableObject<Env> {
    * isolate coalesce onto one batched WasmCheckSession per dirty generation.
    */
   private readonly inflightRepairs = new Map<string, { gen: number; promise: Promise<void> }>();
+  /**
+   * Lightweight in-memory single-flight coordinator for external `https://` URL
+   * witness TTL revalidation (stores only Promises/resolvers — zero blob bytes).
+   */
+  private readonly inflightUrlRefreshes = new Map<
+    string,
+    { promise: Promise<void>; resolve: () => void; timer: ReturnType<typeof setTimeout> }
+  >();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -130,10 +143,12 @@ export class GroundedDomainDO extends DurableObject<Env> {
         uri TEXT PRIMARY KEY,
         r2_key TEXT NOT NULL,
         etag TEXT,
+        last_modified TEXT,
         content_sha256 TEXT NOT NULL,
         byte_length INTEGER NOT NULL,
         content_type TEXT NOT NULL,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL,
+        checked_at INTEGER NOT NULL DEFAULT 0
       );
 
       CREATE TABLE IF NOT EXISTS checks (
@@ -187,6 +202,20 @@ export class GroundedDomainDO extends DurableObject<Env> {
     );
     if (!checkCols.has("note_sha256")) {
       this.sql.exec("ALTER TABLE checks ADD COLUMN note_sha256 TEXT");
+    }
+
+    const witnessCols = new Set(
+      this.sql
+        .exec<{ name: string }>("PRAGMA table_info(witnesses)")
+        .toArray()
+        .map((c) => c.name),
+    );
+    if (!witnessCols.has("last_modified")) {
+      this.sql.exec("ALTER TABLE witnesses ADD COLUMN last_modified TEXT");
+    }
+    if (!witnessCols.has("checked_at")) {
+      this.sql.exec("ALTER TABLE witnesses ADD COLUMN checked_at INTEGER NOT NULL DEFAULT 0");
+      this.sql.exec("UPDATE witnesses SET checked_at = updated_at WHERE checked_at = 0");
     }
 
     // Upgrade legacy single-column PK (digest) oracle_cache tables in existing local DOs.
@@ -247,6 +276,15 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
       if (request.method === "POST" && path === "/witnesses/commit") {
         return await this.handleCommitWitness(request);
+      }
+      if (request.method === "POST" && path === "/witnesses/claim-expired") {
+        return await this.handleClaimExpiredWitnesses(request);
+      }
+      if (request.method === "POST" && path === "/witnesses/wait-refresh") {
+        return await this.handleWaitUrlRefresh(request);
+      }
+      if (request.method === "POST" && path === "/witnesses/touch") {
+        return await this.handleTouchWitness(request);
       }
       if (request.method === "GET" && path === "/witnesses") {
         return this.handleGetWitnesses(url);
@@ -1342,6 +1380,169 @@ export class GroundedDomainDO extends DurableObject<Env> {
     return Response.json({ note_id: noteId, checks });
   }
 
+  private releaseUrlRefresh(uri: string): void {
+    const entry = this.inflightUrlRefreshes.get(uri);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    this.inflightUrlRefreshes.delete(uri);
+    entry.resolve();
+  }
+
+  /**
+   * Claim expired `https://` URL witnesses in scope for single-flight TTL revalidation
+   * in the stateless Worker. Concurrent callers seeing an already-claimed URI wait
+   * on the lightweight in-memory promise instead of issuing duplicate origin requests.
+   */
+  private async handleClaimExpiredWitnesses(request: Request): Promise<Response> {
+    const body = (await request.json().catch(() => ({}))) as {
+      witness_uri?: string;
+      witness_prefix?: string;
+      note_id?: string;
+      uris?: string[];
+      ttl_ms?: number;
+    };
+    const ttlMs =
+      typeof body.ttl_ms === "number" && Number.isFinite(body.ttl_ms) && body.ttl_ms >= 0
+        ? body.ttl_ms
+        : DEFAULT_URL_WITNESS_TTL_MS;
+    const cutoff = Date.now() - ttlMs;
+
+    let candidates: WitnessRow[];
+    if (body.note_id) {
+      candidates = this.sql
+        .exec<WitnessRow>(
+          `SELECT w.* FROM witnesses w
+           INNER JOIN edges e ON e.witness_uri = w.uri
+           WHERE e.note_id = ? AND w.uri LIKE 'https://%' AND w.checked_at <= ?`,
+          body.note_id,
+          cutoff,
+        )
+        .toArray();
+    } else if (Array.isArray(body.uris) && body.uris.length > 0) {
+      const unique = [...new Set(body.uris)];
+      const placeholders = unique.map(() => "?").join(", ");
+      candidates = this.sql
+        .exec<WitnessRow>(
+          `SELECT * FROM witnesses
+           WHERE uri IN (${placeholders}) AND uri LIKE 'https://%' AND checked_at <= ?`,
+          ...unique,
+          cutoff,
+        )
+        .toArray();
+    } else if (body.witness_uri) {
+      candidates = this.sql
+        .exec<WitnessRow>(
+          `SELECT * FROM witnesses
+           WHERE uri = ? AND uri LIKE 'https://%' AND checked_at <= ?`,
+          body.witness_uri,
+          cutoff,
+        )
+        .toArray();
+    } else if (body.witness_prefix) {
+      candidates = this.sql
+        .exec<WitnessRow>(
+          `SELECT * FROM witnesses
+           WHERE uri LIKE ? AND uri LIKE 'https://%' AND checked_at <= ?`,
+          `${body.witness_prefix}%`,
+          cutoff,
+        )
+        .toArray();
+    } else {
+      candidates = this.sql
+        .exec<WitnessRow>(
+          "SELECT * FROM witnesses WHERE uri LIKE 'https://%' AND checked_at <= ?",
+          cutoff,
+        )
+        .toArray();
+    }
+
+    if (candidates.length === 0) {
+      return Response.json({ claimed: [], wait_uris: [], waited: false });
+    }
+
+    const claimed: Array<{ uri: string; etag: string | null; last_modified: string | null }> = [];
+    const waitPromises: Promise<void>[] = [];
+    const waitUris: string[] = [];
+
+    for (const row of candidates) {
+      const existing = this.inflightUrlRefreshes.get(row.uri);
+      if (existing) {
+        waitPromises.push(existing.promise);
+        waitUris.push(row.uri);
+      } else {
+        let resolveFn!: () => void;
+        const promise = new Promise<void>((resolve) => {
+          resolveFn = resolve;
+        });
+        const uri = row.uri;
+        const timer = setTimeout(() => {
+          this.releaseUrlRefresh(uri);
+        }, URL_REFRESH_CLAIM_TIMEOUT_MS);
+        this.inflightUrlRefreshes.set(uri, { promise, resolve: resolveFn, timer });
+        claimed.push({
+          uri,
+          etag: row.etag,
+          last_modified: row.last_modified,
+        });
+      }
+    }
+
+    // If every expired URI is already being refreshed by another Worker, wait here.
+    if (claimed.length === 0 && waitPromises.length > 0) {
+      await Promise.all(waitPromises);
+      return Response.json({ claimed: [], wait_uris: [], waited: true });
+    }
+
+    return Response.json({ claimed, wait_uris: waitUris, waited: false });
+  }
+
+  private async handleWaitUrlRefresh(request: Request): Promise<Response> {
+    const body = (await request.json().catch(() => ({}))) as { uris?: string[] };
+    const uris = Array.isArray(body.uris) ? body.uris : [];
+    const promises: Promise<void>[] = [];
+    for (const uri of uris) {
+      const entry = this.inflightUrlRefreshes.get(uri);
+      if (entry) promises.push(entry.promise);
+    }
+    if (promises.length > 0) {
+      await Promise.all(promises);
+    }
+    return Response.json({ waited: promises.length });
+  }
+
+  /**
+   * Update `checked_at` (and optional cache validators) after a `304 Not Modified`
+   * or fail-open origin error backoff, releasing any waiting single-flight readers.
+   */
+  private async handleTouchWitness(request: Request): Promise<Response> {
+    const body = (await request.json().catch(() => ({}))) as {
+      uri?: string;
+      checked_at?: number;
+      etag?: string | null;
+      last_modified?: string | null;
+    };
+    if (!body.uri) {
+      return Response.json({ error: "`uri` is required" }, { status: 400 });
+    }
+    const checkedAt =
+      typeof body.checked_at === "number" && Number.isFinite(body.checked_at)
+        ? Math.trunc(body.checked_at)
+        : Date.now();
+    this.sql.exec(
+      `UPDATE witnesses
+       SET checked_at = ?,
+           etag = COALESCE(?, etag),
+           last_modified = COALESCE(?, last_modified)
+       WHERE uri = ?`,
+      checkedAt,
+      body.etag ?? null,
+      body.last_modified ?? null,
+      body.uri,
+    );
+    this.releaseUrlRefresh(body.uri);
+    return Response.json({ touched: true, uri: body.uri, checked_at: checkedAt });
+  }
+
   /**
    * Commit witness metadata for a blob already stored content-addressed in R2.
    * Verifies presence via BLOBS.head without streaming witness bytes through the DO.
@@ -1355,6 +1556,8 @@ export class GroundedDomainDO extends DurableObject<Env> {
       byte_length?: number;
       content_type?: string;
       etag?: string | null;
+      last_modified?: string | null;
+      checked_at?: number;
       deduplicated?: boolean;
     };
     if (!body.uri || !body.r2_key || !body.content_sha256) {
@@ -1379,35 +1582,47 @@ export class GroundedDomainDO extends DurableObject<Env> {
     const contentType =
       body.content_type ?? head.httpMetadata?.contentType ?? "application/octet-stream";
     const etag = body.etag ?? head.httpEtag ?? null;
+    const lastModified = body.last_modified ?? null;
     const now = Date.now();
+    const checkedAt =
+      typeof body.checked_at === "number" && Number.isFinite(body.checked_at)
+        ? Math.trunc(body.checked_at)
+        : now;
 
     this.sql.exec(
-      `INSERT INTO witnesses (uri, r2_key, etag, content_sha256, byte_length, content_type, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO witnesses (uri, r2_key, etag, last_modified, content_sha256, byte_length, content_type, updated_at, checked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(uri) DO UPDATE SET
          r2_key = excluded.r2_key,
          etag = excluded.etag,
+         last_modified = excluded.last_modified,
          content_sha256 = excluded.content_sha256,
          byte_length = excluded.byte_length,
          content_type = excluded.content_type,
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at,
+         checked_at = excluded.checked_at`,
       body.uri,
       body.r2_key,
       etag,
+      lastModified,
       body.content_sha256,
       byteLength,
       contentType,
       now,
+      checkedAt,
     );
 
     const dirtiedNoteIds = changed ? this.dirtyNotesForWitness(body.uri) : [];
+    this.releaseUrlRefresh(body.uri);
 
     return Response.json({
       uri: body.uri,
       r2_key: body.r2_key,
       etag,
+      last_modified: lastModified,
       content_sha256: body.content_sha256,
       byte_length: byteLength,
+      checked_at: checkedAt,
       deduplicated: body.deduplicated ?? false,
       changed,
       dirtied_note_ids: dirtiedNoteIds,

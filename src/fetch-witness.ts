@@ -6,6 +6,9 @@ const MAX_WITNESS_BYTES = 16 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 15_000;
 const USER_AGENT = "tether/0.1 (+https://github.com/comnik/tether)";
 
+export const URL_WITNESS_TTL_MS = 5 * 60 * 1000;
+const URL_ERROR_BACKOFF_MS = 30 * 1000;
+
 function isBlockedHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (
@@ -103,9 +106,32 @@ export interface UrlWitnessSyncOutcome {
   r2_key?: string;
   content_sha256?: string;
   etag?: string | null;
+  last_modified?: string | null;
   changed?: boolean;
   dirtied_note_ids?: string[];
   error?: string;
+}
+
+async function touchWitness(
+  stub: DurableObjectStub<GroundedDomainDO>,
+  uri: string,
+  checkedAt: number,
+  validators?: { etag?: string | null; last_modified?: string | null },
+): Promise<void> {
+  await stub.fetch(
+    new Request("https://tether.internal/witnesses/touch", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        uri,
+        checked_at: checkedAt,
+        ...(validators?.etag !== undefined ? { etag: validators.etag } : {}),
+        ...(validators?.last_modified !== undefined
+          ? { last_modified: validators.last_modified }
+          : {}),
+      }),
+    }),
+  );
 }
 
 /**
@@ -116,42 +142,65 @@ export async function syncUrlWitness(
   uri: string,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
-  options?: { refresh?: boolean; overrideFetchUrl?: string; overrideEtag?: string },
+  options?: {
+    forceFetch?: boolean;
+    overrideFetchUrl?: string;
+    overrideEtag?: string;
+    existingEtag?: string | null;
+    existingLastModified?: string | null;
+  },
 ): Promise<UrlWitnessSyncOutcome> {
   const fetchSource = options?.overrideFetchUrl ?? uri;
   if (!isFetchableUrl(fetchSource)) {
     return { uri, status: "error", error: "blocked or non-https URL" };
   }
 
-  // Check existing DO witness metadata first.
-  const metaResp = await stub.fetch(
-    new Request(`https://tether.internal/witnesses?uri=${encodeURIComponent(uri)}`, {
-      method: "GET",
-    }),
-  );
-  let existingEtag: string | null = null;
-  if (metaResp.ok) {
-    const existing = (await metaResp.json()) as {
-      witness?: { r2_key: string; content_sha256: string; etag: string | null };
-    };
-    if (existing.witness) {
-      if (!options?.refresh) {
-        return {
-          uri,
-          status: "cached",
-          r2_key: existing.witness.r2_key,
-          content_sha256: existing.witness.content_sha256,
-          etag: existing.witness.etag,
+  let existingEtag: string | null = options?.existingEtag ?? null;
+  let existingLastModified: string | null = options?.existingLastModified ?? null;
+
+  if (!options?.forceFetch && !options?.overrideFetchUrl) {
+    const metaResp = await stub.fetch(
+      new Request(`https://tether.internal/witnesses?uri=${encodeURIComponent(uri)}`, {
+        method: "GET",
+      }),
+    );
+    if (metaResp.ok) {
+      const existing = (await metaResp.json()) as {
+        witness?: {
+          r2_key: string;
+          content_sha256: string;
+          etag: string | null;
+          last_modified: string | null;
+          checked_at?: number;
         };
+      };
+      if (existing.witness) {
+        const checkedAt = existing.witness.checked_at ?? 0;
+        if (Date.now() - checkedAt < URL_WITNESS_TTL_MS) {
+          return {
+            uri,
+            status: "cached",
+            r2_key: existing.witness.r2_key,
+            content_sha256: existing.witness.content_sha256,
+            etag: existing.witness.etag,
+            last_modified: existing.witness.last_modified,
+          };
+        }
+        existingEtag = existing.witness.etag;
+        existingLastModified = existing.witness.last_modified;
       }
-      existingEtag = existing.witness.etag;
     }
   }
 
   const { fetchUrl, isGitHub } = resolveFetchTarget(fetchSource);
   const headers = new Headers({ "user-agent": USER_AGENT });
-  if (existingEtag && !options?.overrideFetchUrl) {
-    headers.set("if-none-match", existingEtag);
+  if (!options?.overrideFetchUrl) {
+    if (existingEtag) {
+      headers.set("if-none-match", existingEtag);
+    }
+    if (existingLastModified) {
+      headers.set("if-modified-since", existingLastModified);
+    }
   }
   if (isGitHub && env.GITHUB_TOKEN) {
     headers.set("authorization", `Bearer ${env.GITHUB_TOKEN}`);
@@ -173,8 +222,17 @@ export async function syncUrlWitness(
     };
   }
 
+  const now = Date.now();
   if (res.status === 304) {
-    return { uri, status: "not_modified", etag: existingEtag };
+    const newEtag = res.headers.get("etag") ?? existingEtag;
+    const newLastModified = res.headers.get("last-modified") ?? existingLastModified;
+    await touchWitness(stub, uri, now, { etag: newEtag, last_modified: newLastModified });
+    return {
+      uri,
+      status: "not_modified",
+      etag: newEtag,
+      last_modified: newLastModified,
+    };
   }
   if (!res.ok) {
     return { uri, status: "error", error: `HTTP ${res.status} fetching ${fetchUrl}` };
@@ -191,7 +249,8 @@ export async function syncUrlWitness(
   }
 
   const contentType = res.headers.get("content-type") ?? "text/plain; charset=utf-8";
-  const etag = options?.overrideEtag ?? res.headers.get("etag") ?? res.headers.get("last-modified");
+  const etag = options?.overrideEtag ?? res.headers.get("etag");
+  const lastModified = res.headers.get("last-modified");
   const stored = await putContentAddressedBlob(env.BLOBS, bytes, contentType);
 
   const commitResp = await stub.fetch(
@@ -205,6 +264,8 @@ export async function syncUrlWitness(
         byte_length: stored.byte_length,
         content_type: contentType,
         etag,
+        last_modified: lastModified,
+        checked_at: now,
         deduplicated: stored.deduplicated,
       }),
     }),
@@ -223,47 +284,114 @@ export async function syncUrlWitness(
     r2_key: stored.r2_key,
     content_sha256: stored.content_sha256,
     etag,
+    last_modified: lastModified,
     changed: commitData.changed,
     dirtied_note_ids: commitData.dirtied_note_ids ?? [],
   };
 }
 
 /**
- * Ensure every fetchable `https://` URI in `uris` is cached in R2 + DO,
- * optionally refreshing with conditional `If-None-Match` requests.
+ * Ensure every fetchable `https://` URI cited by a brief being published is
+ * cached in R2 + DO (revalidating expired entries automatically via 5-min TTL).
  */
 export async function ensureUrlWitnesses(
   uris: string[],
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
-  options?: { refresh?: boolean },
 ): Promise<UrlWitnessSyncOutcome[]> {
   const unique = [...new Set(uris.filter(isFetchableUrl))];
   if (unique.length === 0) return [];
-  return Promise.all(unique.map((uri) => syncUrlWitness(uri, env, stub, options)));
+  // Revalidate any already-tracked expired URLs single-flight first.
+  await ensureFreshUrlWitnesses(env, stub, { uris: unique });
+  // Fetch any URLs that are not yet tracked in the space.
+  return Promise.all(unique.map((uri) => syncUrlWitness(uri, env, stub)));
 }
 
 /**
- * Refresh tracked `https://` witnesses in a space (optionally scoped by exact URI
- * or prefix) before running `recheck`.
+ * Automatically revalidate any `https://` witnesses in scope whose 5-minute TTL
+ * has expired. Uses DO-coordinated single-flight claiming (`POST /witnesses/claim-expired`)
+ * so concurrent readers trigger only one conditional HTTP request per expired URL
+ * while keeping all fetched bytes in the stateless Worker + R2.
  */
-export async function refreshTrackedUrlWitnesses(
+export async function ensureFreshUrlWitnesses(
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
-  scope?: { witness_uri?: string; witness_prefix?: string },
+  scope?: {
+    witness_uri?: string;
+    witness_prefix?: string;
+    note_id?: string;
+    uris?: string[];
+    ttl_ms?: number;
+  },
 ): Promise<UrlWitnessSyncOutcome[]> {
-  if (scope?.witness_uri) {
-    return isFetchableUrl(scope.witness_uri)
-      ? [await syncUrlWitness(scope.witness_uri, env, stub, { refresh: true })]
-      : [];
+  const ttlMs = scope?.ttl_ms ?? URL_WITNESS_TTL_MS;
+  const claimResp = await stub.fetch(
+    new Request("https://tether.internal/witnesses/claim-expired", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...(scope?.witness_uri ? { witness_uri: scope.witness_uri } : {}),
+        ...(scope?.witness_prefix ? { witness_prefix: scope.witness_prefix } : {}),
+        ...(scope?.note_id ? { note_id: scope.note_id } : {}),
+        ...(scope?.uris ? { uris: scope.uris } : {}),
+        ttl_ms: ttlMs,
+      }),
+    }),
+  );
+  if (!claimResp.ok) return [];
+
+  const claimData = (await claimResp.json()) as {
+    claimed?: Array<{ uri: string; etag: string | null; last_modified: string | null }>;
+    wait_uris?: string[];
+  };
+  const claimed = claimData.claimed ?? [];
+  const waitUris = claimData.wait_uris ?? [];
+
+  const tasks: Array<Promise<UrlWitnessSyncOutcome | null>> = claimed.map(async (item) => {
+    let settled = false;
+    try {
+      const outcome = await syncUrlWitness(item.uri, env, stub, {
+        forceFetch: true,
+        existingEtag: item.etag,
+        existingLastModified: item.last_modified,
+      });
+      if (outcome.status === "fetched" || outcome.status === "not_modified") {
+        settled = true;
+      } else {
+        // Fail-open on external origin error with short 30s backoff so readers stay responsive.
+        const backoffCheckedAt = Date.now() - ttlMs + URL_ERROR_BACKOFF_MS;
+        await touchWitness(stub, item.uri, backoffCheckedAt);
+        settled = true;
+      }
+      return outcome;
+    } catch (err) {
+      return {
+        uri: item.uri,
+        status: "error" as const,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    } finally {
+      if (!settled) {
+        const backoffCheckedAt = Date.now() - ttlMs + URL_ERROR_BACKOFF_MS;
+        await touchWitness(stub, item.uri, backoffCheckedAt).catch(() => {});
+      }
+    }
+  });
+
+  if (waitUris.length > 0) {
+    tasks.push(
+      stub
+        .fetch(
+          new Request("https://tether.internal/witnesses/wait-refresh", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ uris: waitUris }),
+          }),
+        )
+        .then(() => null),
+    );
   }
-  const u = new URL("https://tether.internal/witnesses");
-  if (scope?.witness_prefix) {
-    u.searchParams.set("prefix", scope.witness_prefix);
-  }
-  const resp = await stub.fetch(new Request(u.toString(), { method: "GET" }));
-  if (!resp.ok) return [];
-  const data = (await resp.json()) as { witnesses?: Array<{ uri: string }> };
-  const uris = (data.witnesses ?? []).map((w) => w.uri).filter(isFetchableUrl);
-  return ensureUrlWitnesses(uris, env, stub, { refresh: true });
+
+  const results = await Promise.all(tasks);
+  return results.filter((r): r is UrlWitnessSyncOutcome => r !== null);
 }
