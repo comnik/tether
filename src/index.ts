@@ -9,6 +9,7 @@ import {
 import { handleGitHubWebhook } from "./github-webhook";
 import { WORKERS_AI_JEV_MODEL } from "./jev";
 import { handleMcpRequest } from "./mcp";
+import { decodeUrlNotePath, normalizeNotePath } from "./paths";
 import { runJevSmokeTest } from "./smoke";
 import { renderWebUi } from "./ui";
 import { getEngineInfo } from "./wasm";
@@ -53,16 +54,23 @@ async function handleWorkerPutNote(
   stub: DurableObjectStub<GroundedDomainDO>,
 ): Promise<Response> {
   const body = (await request.json()) as {
-    id?: string;
     path?: string;
     source?: string;
     expected_sha256?: string | null;
     is_markdown?: boolean;
   };
-  if (!body.id || typeof body.source !== "string") {
-    return Response.json({ error: "`id` and `source` are required" }, { status: 400 });
+  if (!body.path || typeof body.source !== "string") {
+    return Response.json({ error: "`path` and `source` are required" }, { status: 400 });
   }
-  const notePath = body.path ?? body.id;
+  let notePath: string;
+  try {
+    notePath = normalizeNotePath(body.path);
+  } catch (err) {
+    return Response.json(
+      { error: err instanceof Error ? err.message : String(err) },
+      { status: 400 },
+    );
+  }
   const isMarkdown = body.is_markdown ?? notePath.endsWith(".md");
   const bytes = new TextEncoder().encode(body.source);
   const stored = await putContentAddressedBlob(
@@ -82,7 +90,6 @@ async function handleWorkerPutNote(
         "x-tether-space-hash": stored.space_hash,
       },
       body: JSON.stringify({
-        id: body.id,
         path: notePath,
         r2_key: stored.r2_key,
         content_sha256: stored.content_sha256,
@@ -101,17 +108,24 @@ async function handleWorkerPublishNote(
   stub: DurableObjectStub<GroundedDomainDO>,
 ): Promise<Response> {
   const body = (await request.json()) as {
-    id?: string;
     path?: string;
     source?: string;
     expected_sha256?: string | null;
     is_markdown?: boolean;
     model?: string;
   };
-  if (!body.id || typeof body.source !== "string") {
-    return Response.json({ error: "`id` and `source` are required" }, { status: 400 });
+  if (!body.path || typeof body.source !== "string") {
+    return Response.json({ error: "`path` and `source` are required" }, { status: 400 });
   }
-  const notePath = body.path ?? body.id;
+  let notePath: string;
+  try {
+    notePath = normalizeNotePath(body.path);
+  } catch (err) {
+    return Response.json(
+      { error: err instanceof Error ? err.message : String(err) },
+      { status: 400 },
+    );
+  }
   const isMarkdown = body.is_markdown ?? notePath.endsWith(".md");
 
   // Auto-fetch any cited https:// or GitHub witness URLs in the stateless Worker
@@ -139,7 +153,6 @@ async function handleWorkerPublishNote(
         "x-tether-space-hash": stored.space_hash,
       },
       body: JSON.stringify({
-        id: body.id,
         path: notePath,
         r2_key: stored.r2_key,
         content_sha256: stored.content_sha256,
@@ -384,15 +397,24 @@ export default {
         url.searchParams.get("repair") !== "false"
       ) {
         await ensureFreshUrlWitnesses(space, env, stub, {
-          witness_uri: url.searchParams.get("uri") ?? undefined,
-          witness_prefix: url.searchParams.get("prefix") ?? undefined,
+          witness_uri:
+            url.searchParams.get("witness_uri") ?? url.searchParams.get("uri") ?? undefined,
+          witness_prefix:
+            url.searchParams.get("witness_prefix") ?? url.searchParams.get("prefix") ?? undefined,
+          path_prefix: url.searchParams.get("path_prefix") ?? undefined,
         });
-      } else if (request.method === "GET") {
-        const noteMatch = subpath.match(/^\/notes\/([^/]+)$/);
-        if (noteMatch) {
-          await ensureFreshUrlWitnesses(space, env, stub, {
-            note_id: decodeURIComponent(noteMatch[1]),
-          });
+      } else if (
+        request.method === "GET" &&
+        subpath.startsWith("/notes/") &&
+        subpath.length > "/notes/".length &&
+        !subpath.endsWith("/checks")
+      ) {
+        const rawRest = subpath.slice("/notes/".length);
+        try {
+          const notePath = normalizeNotePath(decodeUrlNotePath(rawRest));
+          await ensureFreshUrlWitnesses(space, env, stub, { note_path: notePath });
+        } catch {
+          // Let the DO return a structured 400 for invalid paths.
         }
       }
       if (request.method === "PUT" && subpath === "/witnesses") {
@@ -429,10 +451,10 @@ export default {
           "POST /domains/:space/webhooks/github",
           "PUT /domains/:space/notes",
           "POST /domains/:space/notes/commit",
-          "GET /domains/:space/notes?uri=...&prefix=...",
-          "GET /domains/:space/notes/:id?include=source,report",
-          "DELETE /domains/:space/notes/:id",
-          "GET /domains/:space/notes/:id/checks?limit=...&include=report",
+          "GET /domains/:space/notes?path_prefix=...&recursive=false&witness_uri=...&witness_prefix=...",
+          "GET /domains/:space/notes/:path?include=source,report",
+          "DELETE /domains/:space/notes/:path",
+          "GET /domains/:space/notes/:path/checks?limit=...&include=report",
           "PUT /domains/:space/witnesses",
           "POST /domains/:space/witnesses/commit",
           "GET /domains/:space/witnesses?uri=...&prefix=...&include=blob",

@@ -26,7 +26,7 @@
 (claim "src/fetch-witness.ts enforces https-only URLs, blocks localhost and private IPv4/IPv6 ranges, rewrites GitHub blob URLs to raw.githubusercontent.com, uses conditional If-None-Match and If-Modified-Since requests on 5-minute TTL expiry, and writes fetched bytes to env.BLOBS via putContentAddressedBlob"
   (witness "../../src/fetch-witness.ts"))
 
-(claim "handleGitHubWebhook verifies X-Hub-Signature-256 when GITHUB_WEBHOOK_SECRET is set, updates or removes matched tracked witnesses, and returns dirtied_note_ids for lazy read-repair without eagerly calling recheck"
+(claim "handleGitHubWebhook verifies X-Hub-Signature-256 when GITHUB_WEBHOOK_SECRET is set, updates or removes matched tracked witnesses, and returns dirtied_note_paths for lazy read-repair without eagerly calling recheck"
   (witness "../../src/github-webhook.ts"))
 ```
 -->

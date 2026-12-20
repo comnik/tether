@@ -156,7 +156,7 @@ export function renderWebUi(initialSpace = "demo"): Response {
         if ((about.drifted_notes || []).length > 0) {
           aboutParts.push(
             '<div class="card"><strong>Drifted notes (' + about.drifted_notes.length + ')</strong><div class="list" style="margin-top:8px">' +
-            about.drifted_notes.map((d) => '<div class="item"><div class="item-head"><span class="mono">' + esc(d.id) + " (" + esc(d.path) + ")</span>" + badge(d.verdict) + "</div></div>").join("") +
+            about.drifted_notes.map((d) => '<div class="item"><div class="item-head"><span class="mono">' + esc(d.path) + "</span>" + badge(d.verdict) + "</div></div>").join("") +
             "</div></div>"
           );
         }
@@ -166,7 +166,7 @@ export function renderWebUi(initialSpace = "demo"): Response {
             ? '<div class="muted">No currently-verified claims match this filter.</div>'
             : about.claims.map((cl) =>
                 '<div class="item"><div class="item-head"><span>' + esc(cl.text) + "</span>" + badge("true") +
-                '</div><div class="muted mono" style="margin-top:4px">note: ' + esc(cl.note_id) +
+                '</div><div class="muted mono" style="margin-top:4px">note: ' + esc(cl.note_path) +
                 (cl.cites?.length ? " · cites: " + esc(cl.cites.join(", ")) : "") +
                 (cl.oracle ? " · conf " + Number(cl.oracle.confidence).toFixed(2) : "") +
                 "</div></div>"
@@ -177,28 +177,56 @@ export function renderWebUi(initialSpace = "demo"): Response {
           '<div class="card"><strong>Explicit assumptions (' + (about.assumptions || []).length + ')</strong><div class="list" style="margin-top:8px">' +
           ((about.assumptions || []).length === 0
             ? '<div class="muted">None.</div>'
-            : about.assumptions.map((a) => '<div class="item"><div>' + esc(a.text) + '</div><div class="muted mono">from ' + esc(a.note_id) + "</div></div>").join("")) +
+            : about.assumptions.map((a) => '<div class="item"><div>' + esc(a.text) + '</div><div class="muted mono">from ' + esc(a.note_path) + "</div></div>").join("")) +
           "</div></div>"
         );
         panels.about.innerHTML = aboutParts.join("");
 
-        // Notes panel
+        // Notes panel (grouped into a directory tree by path)
+        function renderNoteCard(n, idx) {
+          const name = n.path.includes("/") ? n.path.slice(n.path.lastIndexOf("/") + 1) : n.path;
+          return '<div class="card"><div class="item-head"><strong class="mono">' + esc(name) + '</strong><span>' + badge(n.verdict || "unchecked") + ' <span class="muted mono">' + n.claim_count + ' claims</span></span></div>' +
+            '<div class="muted mono" style="margin-top:4px">' + esc(n.path) + (n.namespace ? " · ns " + esc(n.namespace) : "") + "</div>" +
+            '<div style="margin-top:8px"><button data-inspect-note="' + esc(n.path) + '" data-inspect-idx="' + idx + '">Inspect source &amp; latest check</button></div>' +
+            '<div id="note-detail-' + idx + '"></div></div>';
+        }
+        function buildTree(list) {
+          const root = { dirs: new Map(), files: [] };
+          list.forEach((n, idx) => {
+            const parts = n.path.split("/");
+            let node = root;
+            for (let i = 0; i < parts.length - 1; i++) {
+              const seg = parts[i];
+              if (!node.dirs.has(seg)) node.dirs.set(seg, { dirs: new Map(), files: [] });
+              node = node.dirs.get(seg);
+            }
+            node.files.push({ n, idx });
+          });
+          return root;
+        }
+        function renderTree(node, depth = 0) {
+          let html = "";
+          for (const [dir, child] of [...node.dirs.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+            html += '<details open style="margin-left:' + (depth * 14) + 'px"><summary class="mono" style="cursor:pointer;font-weight:600;padding:4px 0">' + esc(dir) + '/</summary><div class="list" style="margin-top:6px">' + renderTree(child, depth + 1) + "</div></details>";
+          }
+          for (const { n, idx } of node.files) {
+            html += '<div style="margin-left:' + (depth * 14) + 'px">' + renderNoteCard(n, idx) + "</div>";
+          }
+          return html;
+        }
         panels.notes.innerHTML = (notes.notes || []).length === 0
           ? '<div class="card muted">No notes in this space yet.</div>'
-          : notes.notes.map((n) =>
-              '<div class="card"><div class="item-head"><strong>' + esc(n.id) + '</strong><span>' + badge(n.verdict || "unchecked") + ' <span class="muted mono">' + esc(n.path) + " · " + n.claim_count + ' claims</span></span></div>' +
-              '<div class="muted mono" style="margin-top:4px">' + esc(n.r2_key) + (n.namespace ? " · ns " + esc(n.namespace) : "") + "</div>" +
-              '<div style="margin-top:8px"><button data-inspect-note="' + esc(n.id) + '">Inspect source &amp; latest check</button></div>' +
-              '<div id="note-detail-' + esc(n.id) + '"></div></div>'
-            ).join("");
+          : renderTree(buildTree(notes.notes));
 
         panels.notes.querySelectorAll("[data-inspect-note]").forEach((btn) => {
           btn.addEventListener("click", async () => {
-            const nid = btn.getAttribute("data-inspect-note");
-            const box = document.getElementById("note-detail-" + nid);
+            const npath = btn.getAttribute("data-inspect-note");
+            const idx = btn.getAttribute("data-inspect-idx");
+            const box = document.getElementById("note-detail-" + idx);
             box.innerHTML = '<div class="muted" style="margin-top:8px">Loading...</div>';
             try {
-              const detail = await api("/domains/" + space + "/notes/" + encodeURIComponent(nid) + "?include=source,report");
+              const encodedPath = npath.split("/").map(encodeURIComponent).join("/");
+              const detail = await api("/domains/" + space + "/notes/" + encodedPath + "?include=source,report");
               box.innerHTML =
                 '<div style="margin-top:8px">Edges: <span class="mono">' + esc((detail.edges || []).join(", ") || "none") + "</span> " +
                 (detail.latest_check ? badge(detail.latest_check.verdict) : badge("unchecked")) + "</div>" +

@@ -178,7 +178,7 @@
     (witness "../../src/domain-do.ts"))
   (claim "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, and oracle_cache"
     (witness "../../src/domain-do.ts"))
-  (claim "The edges table has primary key (note_id, witness_uri) and indexes on (witness_uri, note_id) and (witness_prefix, note_id)"
+  (claim "The edges table has primary key (note_path, witness_uri) and indexes on (witness_uri, note_path) and (witness_prefix, note_path)"
     (witness "../../src/domain-do.ts"))
   (claim "The oracle_cache table uses composite primary key (digest, model)"
     (witness "../../src/domain-do.ts"))
@@ -189,28 +189,28 @@
     (and
       "GroundedDomainDO initializes its SQLite schema inside ctx.blockConcurrencyWhile in its constructor"
       "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, and oracle_cache"
-      "The edges table has primary key (note_id, witness_uri) and indexes on (witness_uri, note_id) and (witness_prefix, note_id)"
+      "The edges table has primary key (note_path, witness_uri) and indexes on (witness_uri, note_path) and (witness_prefix, note_path)"
       "The oracle_cache table uses composite primary key (digest, model)")))
 
 (detail
-  (claim "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or otherwise lists all notes"
+  (claim "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or browses notes hierarchically by path_prefix with optional recursive=false and directories"
     (witness "../../src/domain-do.ts"))
   (claim "dirtyNotesForWitness queries edges by witness_uri to mark citing notes dirty and increment dirty_gen"
     (witness "../../src/domain-do.ts"))
-  (claim "repairDirtyBatch queries edges by note_id to discover cited witness URIs for dirty notes"
+  (claim "repairDirtyBatch queries edges by note_path to discover cited witness URIs for dirty notes"
     (witness "../../src/domain-do.ts"))
 
   (claim "SQLite edges support both note-to-witness and witness-to-note lookups"
     (and
       "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, and oracle_cache"
-      "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or otherwise lists all notes"
+      "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or browses notes hierarchically by path_prefix with optional recursive=false and directories"
       "dirtyNotesForWitness queries edges by witness_uri to mark citing notes dirty and increment dirty_gen"
-      "repairDirtyBatch queries edges by note_id to discover cited witness URIs for dirty notes")))
+      "repairDirtyBatch queries edges by note_path to discover cited witness URIs for dirty notes")))
 
 ;; ── 6. Invariant: Reads Always Return Fresh Results Modulo URL TTL ───────────
 
 (detail
-  (claim "Before forwarding to GroundedDomainDO, src/index.ts runs ensureFreshUrlWitnesses on GET /about, GET /notes (unless repair=false), and GET /notes/:id, and src/mcp.ts runs ensureFreshUrlWitnesses on about, list_notes, and get_note"
+  (claim "Before forwarding to GroundedDomainDO, src/index.ts runs ensureFreshUrlWitnesses on GET /about, GET /notes (unless repair=false), and GET /notes/:path, and src/mcp.ts runs ensureFreshUrlWitnesses on about, list_notes, and get_note"
     (witness "../../src/index.ts" "../../src/mcp.ts"))
   (claim "ensureFreshUrlWitnesses claims https witnesses past the 5-minute URL_WITNESS_TTL_MS via POST /witnesses/claim-expired with DO inflightUrlRefreshes single-flight coalescing, issues conditional If-None-Match and If-Modified-Since requests, commits on HTTP 200, and calls POST /witnesses/touch on HTTP 304 or a 30-second fail-open error backoff"
     (witness "../../src/fetch-witness.ts" "../../src/domain-do.ts"))
@@ -222,9 +222,9 @@
     (witness "../../src/domain-do.ts"))
   (claim "GroundedDomainDO, src/index.ts, and src/mcp.ts expose no /check or /recheck route or tool"
     (witness "../../src/domain-do.ts" "../../src/index.ts" "../../src/mcp.ts"))
-  (claim "In GroundedDomainDO, GET /about calls ensureFresh, GET /notes/:id calls ensureFresh for existing notes, and GET /notes and GET /status call ensureFresh unless repair=false"
+  (claim "In GroundedDomainDO, GET /about calls ensureFresh, GET /notes/:path calls ensureFresh for existing notes, and GET /notes and GET /status call ensureFresh unless repair=false"
     (witness "../../src/domain-do.ts"))
-  (claim "ensureFresh coalesces concurrent readers through inflightRepairs keyed by note id and dirty_gen and loops up to 5 attempts if a concurrent write bumps dirty_gen mid-repair"
+  (claim "ensureFresh coalesces concurrent readers through inflightRepairs keyed by note path and dirty_gen and loops up to 5 attempts if a concurrent write bumps dirty_gen mid-repair"
     (witness "../../src/domain-do.ts"))
   (claim "repairDirtyBatch loads namespaces and available cited witness blobs into one WasmCheckSession, resolves oracle_cache hits before running drained batches in parallel with runJevBatch, persists newly resolved answers and checks, and clears dirty only when dirty_gen still matches"
     (witness "../../src/domain-do.ts"))
@@ -233,16 +233,16 @@
   (claim "POST /notes/publish and POST /notes/commit enforce compare-and-swap via checkCas both before async work and right before SQLite writes, returning HTTP 409 on missing or mismatched expected_sha256 for existing notes"
     (witness "../../src/domain-do.ts"))
 
-  (claim "Reading a note via about, notes/:id, or notes (unless repair=false) returns a freshly verified result modulo the 5-minute external URL TTL (with 30-second fail-open origin error backoff and a 5-attempt repair loop cap), while note writes enforce CAS and no manual check or recheck API is exposed"
+  (claim "Reading a note via about, notes/:path, or notes (unless repair=false) returns a freshly verified result modulo the 5-minute external URL TTL (with 30-second fail-open origin error backoff and a 5-attempt repair loop cap), while note writes enforce CAS and no manual check or recheck API is exposed"
     (and
-      "Before forwarding to GroundedDomainDO, src/index.ts runs ensureFreshUrlWitnesses on GET /about, GET /notes (unless repair=false), and GET /notes/:id, and src/mcp.ts runs ensureFreshUrlWitnesses on about, list_notes, and get_note"
+      "Before forwarding to GroundedDomainDO, src/index.ts runs ensureFreshUrlWitnesses on GET /about, GET /notes (unless repair=false), and GET /notes/:path, and src/mcp.ts runs ensureFreshUrlWitnesses on about, list_notes, and get_note"
       "ensureFreshUrlWitnesses claims https witnesses past the 5-minute URL_WITNESS_TTL_MS via POST /witnesses/claim-expired with DO inflightUrlRefreshes single-flight coalescing, issues conditional If-None-Match and If-Modified-Since requests, commits on HTTP 200, and calls POST /witnesses/touch on HTTP 304 or a 30-second fail-open error backoff"
       "POST /witnesses/commit dirties citing notes via dirtyNotesForWitness only when content_sha256 changes, and DELETE /witnesses dirties citing notes"
       "Creating, updating with a changed content_sha256, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
       "POST /notes/commit marks the written note dirty, and POST /notes/publish marks the written note dirty if any cited witness or other namespaced note changed while verification was in flight"
       "GroundedDomainDO, src/index.ts, and src/mcp.ts expose no /check or /recheck route or tool"
-      "In GroundedDomainDO, GET /about calls ensureFresh, GET /notes/:id calls ensureFresh for existing notes, and GET /notes and GET /status call ensureFresh unless repair=false"
-      "ensureFresh coalesces concurrent readers through inflightRepairs keyed by note id and dirty_gen and loops up to 5 attempts if a concurrent write bumps dirty_gen mid-repair"
+      "In GroundedDomainDO, GET /about calls ensureFresh, GET /notes/:path calls ensureFresh for existing notes, and GET /notes and GET /status call ensureFresh unless repair=false"
+      "ensureFresh coalesces concurrent readers through inflightRepairs keyed by note path and dirty_gen and loops up to 5 attempts if a concurrent write bumps dirty_gen mid-repair"
       "repairDirtyBatch loads namespaces and available cited witness blobs into one WasmCheckSession, resolves oracle_cache hits before running drained batches in parallel with runJevBatch, persists newly resolved answers and checks, and clears dirty only when dirty_gen still matches"
       "POST /notes/publish and POST /notes/commit enforce compare-and-swap via checkCas both before async work and right before SQLite writes, returning HTTP 409 on missing or mismatched expected_sha256 for existing notes")))
 

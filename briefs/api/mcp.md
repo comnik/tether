@@ -25,7 +25,7 @@
 (claim "GET /about calls ensureFresh on matching notes and populates claims only from report.claims entries whose value is true and assumed is falsy in each note's latest check"
   (witness "../../src/domain-do.ts"))
 
-(claim "GET /about returns assumptions from notes contributing verified claims, drifted_notes for notes whose latest verdict is not true, and unchecked_note_ids for notes with no check rows"
+(claim "GET /about returns assumptions from notes contributing verified claims, drifted_notes for notes whose latest verdict is not true, and unchecked_note_paths for notes with no check rows"
   (witness "../../src/domain-do.ts"))
 ```
 -->
@@ -33,7 +33,7 @@
 ## How to reach it
 
 - HTTP endpoints:
-  - `POST /domains/:space/publish` (`{ id, path?, source, expected_sha256?, is_markdown?, model? }`)
+  - `POST /domains/:space/publish` (`{ path, source, expected_sha256?, is_markdown?, model? }`)
   - `GET /domains/:space/about` (`?uri=<exact>`, `?prefix=<dir/>`)
 - Streamable HTTP MCP endpoints:
   - `POST /mcp` (tools require `space` argument)
@@ -50,7 +50,7 @@
 (claim "tools/list in src/mcp.ts exposes tools publish, about, put_witness, list_notes, get_note, delete_note, list_witnesses, delete_witness, status, and read_skill"
   (witness "../../src/mcp.ts"))
 
-(claim "In src/mcp.ts, get_note reads GET /notes/:id from GroundedDomainDO with include_source defaulting to true and optional include_report, while delete_note and delete_witness invoke DELETE on the DO"
+(claim "In src/mcp.ts, get_note reads GET /notes/:path from GroundedDomainDO with include_source defaulting to true and optional include_report, while delete_note and delete_witness invoke DELETE on the DO"
   (witness "../../src/mcp.ts"))
 
 (claim "src/skills.ts bundles the 7 autoground skills (brief-language, brief, verify, link, create-grounded-feature-map, ground-feature-map, briefmode) under tether://skills/<name>"

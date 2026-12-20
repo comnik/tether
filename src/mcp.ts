@@ -6,6 +6,7 @@ import {
   ensureUrlWitnesses,
   extractCitedUrls,
 } from "./fetch-witness";
+import { normalizeNotePath } from "./paths";
 import { BUNDLED_SKILLS, findSkill, findSkillByUri } from "./skills";
 
 interface JsonRpcRequest {
@@ -29,14 +30,14 @@ function buildInstructions(defaultSpace?: string): string {
 Every note stored in tether is a \`.brief\` (or Markdown with \`\`\`brief fences) whose claims are machine-checked against cited witness files. Notes that pass verification are indexed bi-directionally so any agent can later query \`about(uri)\` and receive only live, currently-verified claims and explicit \`(assume ...)\` statements.
 
 ### Core workflow
-1. **Check what is already known (always fresh):** Call \`about(uri)\` or \`about(prefix)\` (or \`list_notes\`, \`get_note(id)\` for full source, or \`list_witnesses\`) before exploring from scratch. Whenever a witness or upstream namespace changes, downstream notes are cheaply marked dirty and automatically re-verified on the next read (coalesced single-flight across concurrent readers) — there is no manual recheck step.
+1. **Check what is already known (always fresh):** Call \`about(uri)\` or \`about(prefix)\`, browse the note directory hierarchy with \`list_notes(path_prefix?, recursive?)\`, read full source with \`get_note(path)\`, or inspect \`list_witnesses\`. Whenever a witness or upstream namespace changes, downstream notes are cheaply marked dirty and automatically re-verified on the next read (coalesced single-flight across concurrent readers) — there is no manual recheck step.
 2. **Provide evidence (or cite URLs directly):** Public \`https://\` URLs and GitHub blob URLs (\`https://github.com/owner/repo/blob/ref/path\`) cited in \`(witness "https://...")\` are fetched automatically into content-addressed R2 on \`publish\` and revalidated automatically on reads after a 5-minute TTL using conditional HTTP requests (\`If-None-Match\` / \`If-Modified-Since\`). For local/private files not reachable over HTTPS, ingest them first with \`put_witness(uri, content)\`.
-3. **Publish & update with CAS:** Call \`publish(id, source, path?, expected_sha256?)\`.
-   - Creating a new note \`id\`: omit \`expected_sha256\`.
-   - Updating an existing note \`id\`: first read it with \`get_note(id)\` and pass its current \`note.content_sha256\` as \`expected_sha256\`. Missing or stale \`expected_sha256\` fails with HTTP 409 Conflict so concurrent writers never clobber each other.
+3. **Publish & update with CAS:** Notes are addressed by hierarchical relative \`path\` (like \`architecture/auth.brief\` or \`notes/deploy.md\`). Call \`publish(path, source, expected_sha256?)\`.
+   - Creating a new note at \`path\`: omit \`expected_sha256\`.
+   - Updating an existing note at \`path\`: first read it with \`get_note(path)\` and pass its current \`note.content_sha256\` as \`expected_sha256\`. Missing or stale \`expected_sha256\` fails with HTTP 409 Conflict so concurrent writers never clobber each other.
    - If all claims verify (\`verdict: "true"\`), the note and its bi-directional witness edges are indexed.
    - If any claim fails (\`isError: true\`, HTTP 422), nothing is mutated and the structured \`failures\` trace is returned — tighten or decompose the failing claims (or record uncheckable premises as \`(assume ...)\`) and retry. Resolved sub-claims are cached in \`oracle_cache\` so retries are cheap.
-4. **Clean up:** Use \`delete_note(id)\` or \`delete_witness(uri)\` to remove notes or witnesses (deleting a witness automatically dirties any citing notes).
+4. **Clean up:** Use \`delete_note(path)\` or \`delete_witness(uri)\` to remove notes or witnesses (deleting a witness automatically dirties any citing notes).
 
 ### Minimal \`.brief\` syntax
 \`\`\`brief
@@ -100,23 +101,25 @@ function toolDefinitions(defaultSpace?: string) {
     {
       name: "publish",
       description:
-        'Verify and publish a grounded .brief or Markdown note with CAS protection. Omit expected_sha256 to create a new note; when updating an existing note ID, pass its current content_sha256 (from get_note) as expected_sha256 or receive HTTP 409 Conflict. Public https:// and GitHub blob URLs in (witness "https://...") are auto-fetched; for local files call put_witness first. If any claim fails, nothing is mutated and the structured failure trace is returned. Example .brief:\n(assume "External SLA < 10s")\n(claim "Server listens on port 8787" (witness "https://github.com/org/repo/blob/main/src/server.ts"))\n(Call read_skill("brief-language") for full syntax; never use backticks in readings.)',
+        'Verify and publish a grounded .brief or Markdown note at a hierarchical path (e.g. architecture/auth.brief or notes/deploy.md) with CAS protection. Omit expected_sha256 to create a new note; when updating an existing path, pass its current content_sha256 (from get_note) as expected_sha256 or receive HTTP 409 Conflict. Public https:// and GitHub blob URLs in (witness "https://...") are auto-fetched; for local files call put_witness first. If any claim fails, nothing is mutated and the structured failure trace is returned. Example .brief:\n(assume "External SLA < 10s")\n(claim "Server listens on port 8787" (witness "https://github.com/org/repo/blob/main/src/server.ts"))\n(Call read_skill("brief-language") for full syntax; never use backticks in readings.)',
       inputSchema: {
         type: "object",
         properties: {
           space: spaceProp,
-          id: { type: "string", description: "Stable note identifier within the space." },
+          path: {
+            type: "string",
+            description: "Hierarchical relative note path within the space (e.g. architecture/auth.brief or notes/deploy.md).",
+          },
           source: { type: "string", description: "Raw .brief or Markdown (with brief fences) content." },
           expected_sha256: {
             type: "string",
             description:
               "Required when updating an existing note (CAS): must match the note's current content_sha256 from get_note. Omit when creating a new note.",
           },
-          path: { type: "string", description: "Optional logical path (e.g. briefs/auth.brief)." },
-          is_markdown: { type: "boolean", description: "Treat source as Markdown containing brief fences." },
+          is_markdown: { type: "boolean", description: "Treat source as Markdown containing brief fences (defaults to path ending in .md)." },
           model: { type: "string", description: "Optional Workers AI Jev model id override." },
         },
-        required: [...reqSpace, "id", "source"],
+        required: [...reqSpace, "path", "source"],
       },
     },
     {
@@ -152,13 +155,21 @@ function toolDefinitions(defaultSpace?: string) {
     {
       name: "list_notes",
       description:
-        "List notes stored in the space with live verdict and drift state, optionally filtered by exact witness URI or witness path prefix.",
+        "Browse notes in the space as a directory hierarchy (via path_prefix and recursive=false returning immediate notes + child directories) or reverse-lookup notes citing a witness_uri / witness_prefix. Returns live verdict and drift state.",
       inputSchema: {
         type: "object",
         properties: {
           space: spaceProp,
-          uri: { type: "string", description: "Filter to notes citing this exact witness URI." },
-          prefix: { type: "string", description: "Filter to notes citing witnesses under this prefix." },
+          path_prefix: {
+            type: "string",
+            description: "Filter notes under a directory prefix (e.g. architecture/ or notes/deploy/).",
+          },
+          recursive: {
+            type: "boolean",
+            description: "Include notes in nested subdirectories (default true). Set false for ls-style single-directory browsing.",
+          },
+          witness_uri: { type: "string", description: "Filter to notes citing this exact witness URI." },
+          witness_prefix: { type: "string", description: "Filter to notes citing witnesses under this prefix." },
         },
         required: [...reqSpace],
       },
@@ -171,7 +182,7 @@ function toolDefinitions(defaultSpace?: string) {
         type: "object",
         properties: {
           space: spaceProp,
-          id: { type: "string", description: "Note ID to read." },
+          path: { type: "string", description: "Note path to read (e.g. architecture/auth.brief)." },
           include_source: {
             type: "boolean",
             description: "Include the full raw note source from R2 (default true).",
@@ -181,20 +192,20 @@ function toolDefinitions(defaultSpace?: string) {
             description: "Include the full latest verification report JSON (default false).",
           },
         },
-        required: [...reqSpace, "id"],
+        required: [...reqSpace, "path"],
       },
     },
     {
       name: "delete_note",
       description:
-        "Delete a note and its bi-directional edges from the space (immutable R2 blobs are retained for check history).",
+        "Delete a note and its bi-directional edges from the space (immutable R2 blobs and check history are retained).",
       inputSchema: {
         type: "object",
         properties: {
           space: spaceProp,
-          id: { type: "string", description: "Note ID to delete." },
+          path: { type: "string", description: "Note path to delete." },
         },
-        required: [...reqSpace, "id"],
+        required: [...reqSpace, "path"],
       },
     },
     {
@@ -304,15 +315,23 @@ async function callTool(
   const stub = getDomainStub(ctx, space);
 
   if (name === "publish") {
-    const id = args.id;
+    const rawPath = args.path;
     const source = args.source;
-    if (typeof id !== "string" || !id || typeof source !== "string") {
+    if (typeof rawPath !== "string" || !rawPath || typeof source !== "string") {
       return {
         isError: true,
-        content: [{ type: "text", text: JSON.stringify({ error: "`id` and `source` are required" }) }],
+        content: [{ type: "text", text: JSON.stringify({ error: "`path` and `source` are required" }) }],
       };
     }
-    const notePath = typeof args.path === "string" ? args.path : id;
+    let notePath: string;
+    try {
+      notePath = normalizeNotePath(rawPath);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: JSON.stringify({ error: err instanceof Error ? err.message : String(err) }) }],
+      };
+    }
     const isMarkdown =
       typeof args.is_markdown === "boolean" ? args.is_markdown : notePath.endsWith(".md");
     const citedUrls = extractCitedUrls(source);
@@ -333,7 +352,6 @@ async function callTool(
           "x-tether-space-hash": stored.space_hash,
         },
         body: JSON.stringify({
-          id,
           path: notePath,
           r2_key: stored.r2_key,
           content_sha256: stored.content_sha256,
@@ -410,15 +428,25 @@ async function callTool(
   }
 
   if (name === "list_notes") {
-    const uri = typeof args.uri === "string" && args.uri ? args.uri : undefined;
-    const prefix = typeof args.prefix === "string" && args.prefix ? args.prefix : undefined;
+    const witnessUri =
+      typeof args.witness_uri === "string" && args.witness_uri ? args.witness_uri : undefined;
+    const witnessPrefix =
+      typeof args.witness_prefix === "string" && args.witness_prefix
+        ? args.witness_prefix
+        : undefined;
+    const pathPrefix =
+      typeof args.path_prefix === "string" && args.path_prefix ? args.path_prefix : undefined;
+    const recursive = args.recursive === false ? false : true;
     await ensureFreshUrlWitnesses(space, env, stub, {
-      witness_uri: uri,
-      witness_prefix: prefix,
+      witness_uri: witnessUri,
+      witness_prefix: witnessPrefix,
+      path_prefix: pathPrefix,
     });
     const u = new URL("https://tether.internal/notes");
-    if (uri) u.searchParams.set("uri", uri);
-    if (prefix) u.searchParams.set("prefix", prefix);
+    if (witnessUri) u.searchParams.set("witness_uri", witnessUri);
+    if (witnessPrefix) u.searchParams.set("witness_prefix", witnessPrefix);
+    if (pathPrefix) u.searchParams.set("path_prefix", pathPrefix);
+    if (!recursive) u.searchParams.set("recursive", "false");
     const resp = await stub.fetch(new Request(u.toString(), { method: "GET" }));
     return {
       isError: !resp.ok,
@@ -427,18 +455,28 @@ async function callTool(
   }
 
   if (name === "get_note") {
-    const id = args.id;
-    if (typeof id !== "string" || !id) {
+    const rawPath = args.path;
+    if (typeof rawPath !== "string" || !rawPath) {
       return {
         isError: true,
-        content: [{ type: "text", text: JSON.stringify({ error: "`id` is required" }) }],
+        content: [{ type: "text", text: JSON.stringify({ error: "`path` is required" }) }],
       };
     }
-    await ensureFreshUrlWitnesses(space, env, stub, { note_id: id });
+    let notePath: string;
+    try {
+      notePath = normalizeNotePath(rawPath);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: JSON.stringify({ error: err instanceof Error ? err.message : String(err) }) }],
+      };
+    }
+    await ensureFreshUrlWitnesses(space, env, stub, { note_path: notePath });
     const includes: string[] = [];
     if (args.include_source !== false) includes.push("source");
     if (args.include_report === true) includes.push("report");
-    const u = new URL(`https://tether.internal/notes/${encodeURIComponent(id)}`);
+    const encodedPath = notePath.split("/").map(encodeURIComponent).join("/");
+    const u = new URL(`https://tether.internal/notes/${encodedPath}`);
     if (includes.length > 0) {
       u.searchParams.set("include", includes.join(","));
     }
@@ -450,15 +488,25 @@ async function callTool(
   }
 
   if (name === "delete_note") {
-    const id = args.id;
-    if (typeof id !== "string" || !id) {
+    const rawPath = args.path;
+    if (typeof rawPath !== "string" || !rawPath) {
       return {
         isError: true,
-        content: [{ type: "text", text: JSON.stringify({ error: "`id` is required" }) }],
+        content: [{ type: "text", text: JSON.stringify({ error: "`path` is required" }) }],
       };
     }
+    let notePath: string;
+    try {
+      notePath = normalizeNotePath(rawPath);
+    } catch (err) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: JSON.stringify({ error: err instanceof Error ? err.message : String(err) }) }],
+      };
+    }
+    const encodedPath = notePath.split("/").map(encodeURIComponent).join("/");
     const resp = await stub.fetch(
-      new Request(`https://tether.internal/notes/${encodeURIComponent(id)}`, { method: "DELETE" }),
+      new Request(`https://tether.internal/notes/${encodedPath}`, { method: "DELETE" }),
     );
     return {
       isError: !resp.ok,

@@ -149,7 +149,7 @@ export async function handleGitHubWebhook(
     : { witnesses: [] };
   const trackedUris = (witData.witnesses ?? []).map((w) => w.uri);
 
-  const dirtiedNoteIds = new Set<string>();
+  const dirtiedNotePaths = new Set<string>();
   const updatedWitnesses: Array<{ uri: string; path: string; status: string; error?: string }> = [];
   const removedWitnesses: string[] = [];
 
@@ -168,8 +168,8 @@ export async function handleGitHubWebhook(
         status: outcome.status,
         ...(outcome.error ? { error: outcome.error } : {}),
       });
-      for (const noteId of outcome.dirtied_note_ids ?? []) {
-        dirtiedNoteIds.add(noteId);
+      for (const notePath of outcome.dirtied_note_paths ?? []) {
+        dirtiedNotePaths.add(notePath);
       }
     }
   }
@@ -184,10 +184,10 @@ export async function handleGitHubWebhook(
       );
       if (delResp.ok) {
         const delData = (await delResp.json().catch(() => ({}))) as {
-          dirtied_note_ids?: string[];
+          dirtied_note_paths?: string[];
         };
-        for (const noteId of delData.dirtied_note_ids ?? []) {
-          dirtiedNoteIds.add(noteId);
+        for (const notePath of delData.dirtied_note_paths ?? []) {
+          dirtiedNotePaths.add(notePath);
         }
       }
       removedWitnesses.push(uri);
@@ -201,6 +201,6 @@ export async function handleGitHubWebhook(
     commit: commitSha,
     updated_witnesses: updatedWitnesses,
     removed_witnesses: removedWitnesses,
-    dirtied_note_ids: [...dirtiedNoteIds],
+    dirtied_note_paths: [...dirtiedNotePaths],
   });
 }

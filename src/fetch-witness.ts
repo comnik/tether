@@ -108,7 +108,7 @@ export interface UrlWitnessSyncOutcome {
   etag?: string | null;
   last_modified?: string | null;
   changed?: boolean;
-  dirtied_note_ids?: string[];
+  dirtied_note_paths?: string[];
   error?: string;
 }
 
@@ -279,7 +279,7 @@ export async function syncUrlWitness(
   }
   const commitData = (await commitResp.json().catch(() => ({}))) as {
     changed?: boolean;
-    dirtied_note_ids?: string[];
+    dirtied_note_paths?: string[];
   };
 
   return {
@@ -290,7 +290,7 @@ export async function syncUrlWitness(
     etag,
     last_modified: lastModified,
     changed: commitData.changed,
-    dirtied_note_ids: commitData.dirtied_note_ids ?? [],
+    dirtied_note_paths: commitData.dirtied_note_paths ?? [],
   };
 }
 
@@ -325,7 +325,8 @@ export async function ensureFreshUrlWitnesses(
   scope?: {
     witness_uri?: string;
     witness_prefix?: string;
-    note_id?: string;
+    note_path?: string;
+    path_prefix?: string;
     uris?: string[];
     ttl_ms?: number;
   },
@@ -338,7 +339,8 @@ export async function ensureFreshUrlWitnesses(
       body: JSON.stringify({
         ...(scope?.witness_uri ? { witness_uri: scope.witness_uri } : {}),
         ...(scope?.witness_prefix ? { witness_prefix: scope.witness_prefix } : {}),
-        ...(scope?.note_id ? { note_id: scope.note_id } : {}),
+        ...(scope?.note_path ? { note_path: scope.note_path } : {}),
+        ...(scope?.path_prefix ? { path_prefix: scope.path_prefix } : {}),
         ...(scope?.uris ? { uris: scope.uris } : {}),
         ttl_ms: ttlMs,
       }),
