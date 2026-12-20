@@ -879,8 +879,11 @@ export const UI_CLIENT_SCRIPT = `
     const edges = detail.edges || [];
     const isMd = Boolean(note.is_markdown || pane.key.endsWith(".md"));
     const title = isMd ? extractMarkdownTitle(detail.source, pane.key) : basename(pane.key);
-    const claims = report?.claims || [];
-    const assumptions = report?.assumptions || [];
+    const allClaims = report?.claims || [];
+    const claims = allClaims.filter((c) => !c.assumed);
+    const assumptions = report?.assumptions?.length
+      ? report.assumptions
+      : allClaims.filter((c) => c.assumed).map((c) => c.text || c.expanded || "");
     const scoreStr = check ? check.verified_claims + "/" + check.total_claims : "";
 
     const headerHtml =
@@ -943,8 +946,16 @@ export const UI_CLIENT_SCRIPT = `
           "</span>" +
         "</div>" +
         (claims.length === 0
-          ? '<div class="muted">No structured claim report available.</div>'
-          : '<div class="outliner">' + claims.map((c) => renderClaimNode(c, paneIndex, 0)).join("") + "</div>");
+          ? '<div class="muted">No checked claims in this note.</div>'
+          : '<div class="outliner">' + claims.map((c) => renderClaimNode(c, paneIndex, 0)).join("") + "</div>") +
+        (assumptions.length > 0
+          ? '<div class="callout warn" style="margin-top:16px">' +
+              '<div class="callout-title">Explicit Assumptions (' + assumptions.length + ")</div>" +
+              '<ul style="margin:0;padding-left:18px">' +
+              assumptions.map((a) => '<li style="margin:4px 0">' + esc(a) + "</li>").join("") +
+              "</ul>" +
+            "</div>"
+          : "");
     } else {
       // Wiki default tab
       const parts = [];
