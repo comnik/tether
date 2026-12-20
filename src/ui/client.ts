@@ -816,10 +816,10 @@ export const UI_CLIENT_SCRIPT = `
           )).join("")) +
       (filteredAssumptions.length > 0
         ? '<div class="callout assumptions" style="margin-top:22px">' +
-            '<div class="callout-title">Explicit assumptions (' + filteredAssumptions.length + ")</div>" +
+            '<div class="callout-title"><mark>Explicit assumptions</mark> <span class="margin-note">(' + filteredAssumptions.length + ")</span></div>" +
             '<ul class="assumption-list">' +
             filteredAssumptions.map((a) => (
-              "<li><mark>" + esc(a.text) + '</mark> <button class="wiki-link" style="font-style:normal;margin-left:6px" data-open-kind="note" data-open-key="' +
+              "<li>" + esc(a.text) + ' <button class="wiki-link" style="margin-left:6px" data-open-kind="note" data-open-key="' +
               esc(a.note_path) + '" data-from-pane="' + paneIndex + '">' + esc(a.note_path) + "</button></li>"
             )).join("") +
             "</ul>" +
@@ -939,9 +939,9 @@ export const UI_CLIENT_SCRIPT = `
           : '<div class="outliner">' + claims.map((c) => renderClaimNode(c, paneIndex, 0)).join("") + "</div>") +
         (assumptions.length > 0
           ? '<div class="callout assumptions" style="margin-top:20px">' +
-              '<div class="callout-title">Explicit assumptions (' + assumptions.length + ")</div>" +
+              '<div class="callout-title"><mark>Explicit assumptions</mark> <span class="margin-note">(' + assumptions.length + ")</span></div>" +
               '<ul class="assumption-list">' +
-              assumptions.map((a) => "<li><mark>" + esc(a) + "</mark></li>").join("") +
+              assumptions.map((a) => "<li>" + esc(a) + "</li>").join("") +
               "</ul>" +
             "</div>"
           : "");
@@ -953,9 +953,9 @@ export const UI_CLIENT_SCRIPT = `
       if (assumptions.length > 0) {
         parts.push(
           '<div class="callout assumptions">' +
-            '<div class="callout-title">Explicit assumptions (' + assumptions.length + ")</div>" +
+            '<div class="callout-title"><mark>Explicit assumptions</mark> <span class="margin-note">(' + assumptions.length + ")</span></div>" +
             '<ul class="assumption-list">' +
-            assumptions.map((a) => "<li><mark>" + esc(a) + "</mark></li>").join("") +
+            assumptions.map((a) => "<li>" + esc(a) + "</li>").join("") +
             "</ul>" +
           "</div>"
         );
@@ -1084,9 +1084,9 @@ export const UI_CLIENT_SCRIPT = `
         "</div>"
       )).join("") +
       (assumptions.length > 0
-        ? '<div class="callout assumptions"><div class="callout-title">Assumptions (' + assumptions.length + ")</div>" +
+        ? '<div class="callout assumptions"><div class="callout-title"><mark>Assumptions</mark> <span class="margin-note">(' + assumptions.length + ")</span></div>" +
           '<ul class="assumption-list">' +
-          assumptions.map((a) => '<li><mark>' + esc(a.text) + '</mark> <span class="margin-note">(' + esc(a.note_path) + ")</span></li>").join("") +
+          assumptions.map((a) => "<li>" + esc(a.text) + ' <span class="margin-note">(' + esc(a.note_path) + ")</span></li>").join("") +
           "</ul></div>"
         : "");
 

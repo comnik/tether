@@ -1011,10 +1011,9 @@ mark {
   padding-left: 18px;
 }
 .assumption-list li {
-  margin: 6px 0;
-  font-style: italic;
-  font-size: 15px;
-  line-height: 1.45;
+  margin: 8px 0;
+  font-size: 14.5px;
+  line-height: 1.52;
   color: var(--ink);
 }
 
