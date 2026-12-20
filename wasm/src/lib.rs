@@ -374,7 +374,7 @@ impl CheckSession {
         let parsed = batch.parse_response(&resp);
         let mut resolved = Vec::new();
         let mut errors = Vec::new();
-        for (q, (_, outcome)) in batch.questions.iter().zip(parsed.into_iter()) {
+        for (q, (_, outcome)) in batch.questions.iter().zip(parsed) {
             let digest = hex_encode(&q.digest);
             match outcome {
                 Ok(ans) => resolved.push(json!({
