@@ -1,0 +1,144 @@
+(ns tether.architecture.note_lifecycle)
+
+;; ── Core Identifiers ─────────────────────────────────────────────────────────
+
+(name GroundedDomainDO)
+(name BLOBS)
+(name WasmCheckSession)
+(name checkCas)
+(name dirtyNotesForWitness)
+(name dirtyDependentNotes)
+(name ensureFresh)
+(name inflightRepairs)
+(name repairDirtyBatch)
+(name syncUrlWitness)
+(name refreshTrackedUrlWitnesses)
+(name handleGitHubWebhook)
+
+;; ── 1. Note States & Representation ──────────────────────────────────────────
+
+(detail
+  (claim "Each existing note row in GroundedDomainDO SQLite tracks dirty (0 or 1), a monotonic dirty_gen counter, has_requires, content_sha256, and r2_key"
+    (witness "../../src/domain-do.ts"))
+  (claim "GET /notes and GET /status classify a note as dirty when dirty is 1, unchecked when dirty is 0 with no checks row, and otherwise by the latest checks row verdict (true, false, or unknown)"
+    (witness "../../src/domain-do.ts"))
+  (claim "GET /about returns only non-assumed claims with value true from each matching note's latest check, while listing notes whose latest verdict is not true under drifted_notes"
+    (witness "../../src/domain-do.ts"))
+
+  (claim "A note in GroundedDomainDO is either absent, dirty (pending lazy revalidation), clean and verified (verdict true), clean and drifted (verdict false or unknown), or clean and unchecked"
+    (and
+      "Each existing note row in GroundedDomainDO SQLite tracks dirty (0 or 1), a monotonic dirty_gen counter, has_requires, content_sha256, and r2_key"
+      "GET /notes and GET /status classify a note as dirty when dirty is 1, unchecked when dirty is 0 with no checks row, and otherwise by the latest checks row verdict (true, false, or unknown)"
+      "GET /about returns only non-assumed claims with value true from each matching note's latest check, while listing notes whose latest verdict is not true under drifted_notes")))
+
+;; ── 2. Creation & CAS-Protected Updates ──────────────────────────────────────
+
+(detail
+  (claim "checkCas rejects creating a note with a non-empty expected_sha256 and rejects updating an existing note when expected_sha256 is missing or does not equal the stored content_sha256, returning HTTP 409"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /notes/publish runs checkCas before verification and again right before SQLite writes so competing updates cannot clobber each other"
+    (witness "../../src/domain-do.ts"))
+  (claim "When verification in POST /notes/publish settles with verdict not equal to true, it persists resolved oracle_cache entries and returns HTTP 422 without modifying notes, edges, or checks"
+    (witness "../../src/domain-do.ts"))
+  (claim "When verification in POST /notes/publish succeeds with verdict true, it upserts notes, replaces edges, appends a checks row with note_sha256, and sets dirty to 0 unless cited witnesses or other namespaces changed while verification was in flight"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /notes/commit (used by REST PUT /domains/:space/notes) enforces checkCas, upserts notes with dirty set to 1, increments dirty_gen on update, and replaces edges without running oracle verification"
+    (witness "../../src/domain-do.ts" "../../src/index.ts"))
+  (claim "MCP exposes check-gated publish (forwarding expected_sha256) and does not expose unchecked PUT /notes commit"
+    (witness "../../src/mcp.ts"))
+
+  (claim "POST /notes/publish and POST /notes/commit enforce CAS via checkCas: passing publish stores a clean verified note (or dirty if inputs mutated mid-flight), failed publish returns HTTP 422 without modifying notes, edges, or checks, and commit stores a dirty note"
+    (and
+      "checkCas rejects creating a note with a non-empty expected_sha256 and rejects updating an existing note when expected_sha256 is missing or does not equal the stored content_sha256, returning HTTP 409"
+      "POST /notes/publish runs checkCas before verification and again right before SQLite writes so competing updates cannot clobber each other"
+      "When verification in POST /notes/publish settles with verdict not equal to true, it persists resolved oracle_cache entries and returns HTTP 422 without modifying notes, edges, or checks"
+      "When verification in POST /notes/publish succeeds with verdict true, it upserts notes, replaces edges, appends a checks row with note_sha256, and sets dirty to 0 unless cited witnesses or other namespaces changed while verification was in flight"
+      "POST /notes/commit (used by REST PUT /domains/:space/notes) enforces checkCas, upserts notes with dirty set to 1, increments dirty_gen on update, and replaces edges without running oracle verification")))
+
+;; ── 3. Invalidation from External Witnesses ──────────────────────────────────
+
+(detail
+  (claim "POST /witnesses/commit compares the incoming content_sha256 with the prior witness row and calls dirtyNotesForWitness only when the witness is new or its content_sha256 changed"
+    (witness "../../src/domain-do.ts"))
+  (claim "dirtyNotesForWitness sets dirty to 1 and increments dirty_gen for every note having an edge referencing that witness_uri"
+    (witness "../../src/domain-do.ts"))
+  (claim "DELETE /witnesses removes the witness row and always calls dirtyNotesForWitness for the deleted uri"
+    (witness "../../src/domain-do.ts"))
+  (claim "handleGitHubWebhook fetches added or modified tracked witness files via syncUrlWitness and deletes removed witnesses, dirtying citing notes lazily without triggering immediate revalidation"
+    (witness "../../src/github-webhook.ts"))
+  (claim "On reads with refresh=true (about, notes, or get_note), refreshTrackedUrlWitnesses issues conditional If-None-Match requests and commits to POST /witnesses/commit only when the remote server does not return HTTP 304"
+    (witness "../../src/fetch-witness.ts" "../../src/index.ts" "../../src/mcp.ts"))
+
+  (claim "External witness mutations invalidate only notes citing the changed or deleted witness URI via dirtyNotesForWitness, skipping invalidation on unchanged content hashes"
+    (and
+      "POST /witnesses/commit compares the incoming content_sha256 with the prior witness row and calls dirtyNotesForWitness only when the witness is new or its content_sha256 changed"
+      "dirtyNotesForWitness sets dirty to 1 and increments dirty_gen for every note having an edge referencing that witness_uri"
+      "DELETE /witnesses removes the witness row and always calls dirtyNotesForWitness for the deleted uri"
+      "handleGitHubWebhook fetches added or modified tracked witness files via syncUrlWitness and deletes removed witnesses, dirtying citing notes lazily without triggering immediate revalidation"
+      "On reads with refresh=true (about, notes, or get_note), refreshTrackedUrlWitnesses issues conditional If-None-Match requests and commits to POST /witnesses/commit only when the remote server does not return HTTP 304")))
+
+;; ── 4. Invalidation from Other Briefs in the Tether ──────────────────────────
+
+(detail
+  (claim "Both POST /notes/commit and POST /notes/publish set has_requires to 1 when the note source contains :require and 0 otherwise"
+    (witness "../../src/domain-do.ts"))
+  (claim "Legacy notes migrated by initSchema receive has_requires default 1 so namespace changes conservatively invalidate them"
+    (witness "../../src/domain-do.ts"))
+  (claim "When a note with a non-null prior or new namespace is created or updated with a changed content_sha256, POST /notes/publish and POST /notes/commit call dirtyDependentNotes excluding the written note"
+    (witness "../../src/domain-do.ts"))
+  (claim "DELETE /notes/:id calls dirtyDependentNotes when the deleted note had a non-null namespace"
+    (witness "../../src/domain-do.ts"))
+  (claim "dirtyDependentNotes sets dirty to 1 and increments dirty_gen for all other notes in the space where has_requires is 1"
+    (witness "../../src/domain-do.ts"))
+
+  (claim "POST /notes/publish, POST /notes/commit, and DELETE /notes/:id call dirtyDependentNotes when a namespaced note is created, updated with a changed content_sha256, or deleted, marking other notes with has_requires set to 1 dirty and incrementing dirty_gen"
+    (and
+      "Both POST /notes/commit and POST /notes/publish set has_requires to 1 when the note source contains :require and 0 otherwise"
+      "When a note with a non-null prior or new namespace is created or updated with a changed content_sha256, POST /notes/publish and POST /notes/commit call dirtyDependentNotes excluding the written note"
+      "DELETE /notes/:id calls dirtyDependentNotes when the deleted note had a non-null namespace"
+      "dirtyDependentNotes sets dirty to 1 and increments dirty_gen for all other notes in the space where has_requires is 1")))
+
+;; ── 5. Lazy Revalidation & Single-Flight Coalescing ──────────────────────────
+
+(detail
+  (claim "GET /about and GET /notes/:id always call ensureFresh on their target notes before returning"
+    (witness "../../src/domain-do.ts"))
+  (claim "GET /notes and GET /status call ensureFresh on target or dirty notes unless the query parameter repair=false is supplied"
+    (witness "../../src/domain-do.ts"))
+  (claim "GET /notes/:id/checks returns stored check history without calling ensureFresh"
+    (witness "../../src/domain-do.ts"))
+  (claim "ensureFresh queries dirty notes and coalesces concurrent readers matching the same note id and dirty_gen onto an existing promise in inflightRepairs, starting repairDirtyBatch only for un-claimed dirty notes"
+    (witness "../../src/domain-do.ts"))
+  (claim "ensureFresh registers each batch promise in inflightRepairs synchronously before awaiting and cleans up entries in a finally callback only when the entry still points to that promise"
+    (witness "../../src/domain-do.ts"))
+  (claim "repairDirtyBatch verifies dirty notes in one shared WasmCheckSession with SQLite oracle_cache lookups before parallel runJevBatch calls, persists newly resolved oracle_cache entries, and frees the session in finally"
+    (witness "../../src/domain-do.ts"))
+  (claim "After settling, repairDirtyBatch inserts a checks row and clears dirty to 0 via WHERE id = ? AND dirty_gen = ? only when the note still exists at the exact dirty_gen that started the repair"
+    (witness "../../src/domain-do.ts"))
+  (claim "ensureFresh loops up to 5 attempts so if a concurrent write bumps dirty_gen during an in-flight repair, readers re-read SQLite and coalesce onto a repair for the new generation"
+    (witness "../../src/domain-do.ts"))
+  (claim "If repairDirtyBatch throws, GroundedDomainDO.fetch catches the error and returns HTTP 400 JSON while finally blocks free the session and remove the inflightRepairs entry without clearing dirty"
+    (witness "../../src/domain-do.ts"))
+
+  (claim "Lazy revalidation repairs dirty notes on read through generation-aware single-flight coalescing so concurrent readers share one repair pass and concurrent writes mid-repair never lose their dirty mark"
+    (and
+      "GET /about and GET /notes/:id always call ensureFresh on their target notes before returning"
+      "GET /notes and GET /status call ensureFresh on target or dirty notes unless the query parameter repair=false is supplied"
+      "ensureFresh queries dirty notes and coalesces concurrent readers matching the same note id and dirty_gen onto an existing promise in inflightRepairs, starting repairDirtyBatch only for un-claimed dirty notes"
+      "ensureFresh registers each batch promise in inflightRepairs synchronously before awaiting and cleans up entries in a finally callback only when the entry still points to that promise"
+      "repairDirtyBatch verifies dirty notes in one shared WasmCheckSession with SQLite oracle_cache lookups before parallel runJevBatch calls, persists newly resolved oracle_cache entries, and frees the session in finally"
+      "After settling, repairDirtyBatch inserts a checks row and clears dirty to 0 via WHERE id = ? AND dirty_gen = ? only when the note still exists at the exact dirty_gen that started the repair"
+      "ensureFresh loops up to 5 attempts so if a concurrent write bumps dirty_gen during an in-flight repair, readers re-read SQLite and coalesce onto a repair for the new generation")))
+
+;; ── 6. Deletion & Audit Retention ────────────────────────────────────────────
+
+(detail
+  (claim "DELETE /notes/:id deletes rows from edges and notes without deleting immutable R2 blobs or historical rows in checks"
+    (witness "../../src/domain-do.ts"))
+  (claim "If a deleted note is later re-created with the same id via POST /notes/commit, dirty is set to 1 so reads revalidate before exposing verdicts"
+    (witness "../../src/domain-do.ts"))
+
+  (claim "Deleting a note removes it from notes and edges, preserves immutable R2 blobs and historical rows in checks, and dirties dependent notes when it had a namespace"
+    (and
+      "DELETE /notes/:id deletes rows from edges and notes without deleting immutable R2 blobs or historical rows in checks"
+      "DELETE /notes/:id calls dirtyDependentNotes when the deleted note had a non-null namespace")))
