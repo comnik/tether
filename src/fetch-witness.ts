@@ -103,6 +103,8 @@ export interface UrlWitnessSyncOutcome {
   r2_key?: string;
   content_sha256?: string;
   etag?: string | null;
+  changed?: boolean;
+  dirtied_note_ids?: string[];
   error?: string;
 }
 
@@ -210,6 +212,10 @@ export async function syncUrlWitness(
   if (!commitResp.ok) {
     return { uri, status: "error", error: `commit failed (${commitResp.status})` };
   }
+  const commitData = (await commitResp.json().catch(() => ({}))) as {
+    changed?: boolean;
+    dirtied_note_ids?: string[];
+  };
 
   return {
     uri,
@@ -217,6 +223,8 @@ export async function syncUrlWitness(
     r2_key: stored.r2_key,
     content_sha256: stored.content_sha256,
     etag,
+    changed: commitData.changed,
+    dirtied_note_ids: commitData.dirtied_note_ids ?? [],
   };
 }
 

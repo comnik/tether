@@ -78,8 +78,9 @@ function matchesRepoPath(witnessUri: string, repoFullName: string, relPath: stri
  * Handle a GitHub `push` webhook in the stateless Worker:
  * 1. Verify HMAC signature (`X-Hub-Signature-256`) when `GITHUB_WEBHOOK_SECRET` is set.
  * 2. Intersect added/modified/removed commit paths against tracked witnesses in the space.
- * 3. Fetch changed cited files directly into R2 (`BLOBS`) and commit metadata to DO.
- * 4. Surgically `recheck` only notes citing those changed witnesses.
+ * 3. Fetch changed cited files directly into R2 (`BLOBS`) and commit metadata to DO
+ *    (or delete removed witnesses), which cheaply dirties affected downstream notes for
+ *    lazy single-flight read-repair on the next read.
  */
 export async function handleGitHubWebhook(
   request: Request,
@@ -147,7 +148,7 @@ export async function handleGitHubWebhook(
     : { witnesses: [] };
   const trackedUris = (witData.witnesses ?? []).map((w) => w.uri);
 
-  const affectedUris = new Set<string>();
+  const dirtiedNoteIds = new Set<string>();
   const updatedWitnesses: Array<{ uri: string; path: string; status: string; error?: string }> = [];
   const removedWitnesses: string[] = [];
 
@@ -166,49 +167,29 @@ export async function handleGitHubWebhook(
         status: outcome.status,
         ...(outcome.error ? { error: outcome.error } : {}),
       });
-      affectedUris.add(uri);
+      for (const noteId of outcome.dirtied_note_ids ?? []) {
+        dirtiedNoteIds.add(noteId);
+      }
     }
   }
 
   for (const relPath of removedPaths) {
     const matchedUris = trackedUris.filter((u) => matchesRepoPath(u, repoFullName, relPath));
     for (const uri of matchedUris) {
-      await stub.fetch(
+      const delResp = await stub.fetch(
         new Request(`https://tether.internal/witnesses?uri=${encodeURIComponent(uri)}`, {
           method: "DELETE",
         }),
       );
+      if (delResp.ok) {
+        const delData = (await delResp.json().catch(() => ({}))) as {
+          dirtied_note_ids?: string[];
+        };
+        for (const noteId of delData.dirtied_note_ids ?? []) {
+          dirtiedNoteIds.add(noteId);
+        }
+      }
       removedWitnesses.push(uri);
-      affectedUris.add(uri);
-    }
-  }
-
-  // Find all notes citing any affected witness URI and surgically recheck ONLY those notes.
-  const affectedNoteIds = new Set<string>();
-  for (const uri of affectedUris) {
-    const notesResp = await stub.fetch(
-      new Request(`https://tether.internal/notes?uri=${encodeURIComponent(uri)}`, {
-        method: "GET",
-      }),
-    );
-    if (!notesResp.ok) continue;
-    const notesData = (await notesResp.json()) as { notes?: Array<{ id: string }> };
-    for (const note of notesData.notes ?? []) {
-      affectedNoteIds.add(note.id);
-    }
-  }
-
-  let recheckResult: unknown = null;
-  if (affectedNoteIds.size > 0) {
-    const recheckResp = await stub.fetch(
-      new Request("https://tether.internal/recheck", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ note_ids: [...affectedNoteIds] }),
-      }),
-    );
-    if (recheckResp.ok) {
-      recheckResult = await recheckResp.json();
     }
   }
 
@@ -219,7 +200,6 @@ export async function handleGitHubWebhook(
     commit: commitSha,
     updated_witnesses: updatedWitnesses,
     removed_witnesses: removedWitnesses,
-    rechecked_note_ids: [...affectedNoteIds],
-    recheck: recheckResult,
+    dirtied_note_ids: [...dirtiedNoteIds],
   });
 }

@@ -11,8 +11,8 @@ Ingestion follows **Tier 1** only in v1: the stateless edge Worker hashes and wr
 | Service & Diagnostics | [service.md](./service.md) | Liveness check (`GET /health`), WASM engine metadata, and live `typesafe/jev-1.14.0` smoke test (`POST /smoke/jev`). |
 | Grounded Notes | [notes.md](./notes.md) | Upsert, query (bi-directional exact URI & prefix lookup), inspect, and delete `.brief` / `.md` notes. |
 | Witness Store | [witnesses.md](./witnesses.md) | Content-addressed witness ingestion (JSON or raw binary), lookup/streaming from R2, and deletion. |
-| Verification & Drift | [verification.md](./verification.md) | Multi-brief verification (`POST /check`), model-scoped SQLite `oracle_cache`, drift history (`checks`), and domain status. |
-| Agent Interface & MCP | [mcp.md](./mcp.md) | Check-gated `publish`, verified-only `about(uri)`, drift-aware `recheck`, and Streamable HTTP `/mcp`. |
+| Verification & Drift | [verification.md](./verification.md) | Always-fresh lazy single-flight read-repair (`ensureFresh`), model-scoped SQLite `oracle_cache`, drift history (`checks`), and domain status. |
+| Agent Interface & MCP | [mcp.md](./mcp.md) | Check-gated CAS `publish`, always-fresh `about(uri)` & `get_note`, delete tools, and Streamable HTTP `/mcp`. |
 
 ## Re-checking this map
 

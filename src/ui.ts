@@ -61,7 +61,7 @@ export function renderWebUi(initialSpace = "demo"): Response {
       <input id="filter-input" placeholder="filter uri or prefix..." aria-label="Filter URI or prefix" />
       <input id="token-input" type="password" placeholder="Bearer AUTH_TOKEN" class="hidden" aria-label="Auth token" />
       <button id="btn-load" class="primary">Load</button>
-      <button id="btn-recheck">Recheck</button>
+      <button id="btn-refresh">Refresh URLs</button>
     </div>
   </header>
 
@@ -126,15 +126,16 @@ export function renderWebUi(initialSpace = "demo"): Response {
       return '<span class="pill ' + cls + '">' + esc(v) + "</span>";
     }
 
-    async function loadAll() {
+    async function loadAll(refreshUrls = false) {
       showError("");
       const space = encodeURIComponent(spaceEl.value.trim() || "demo");
       const filter = filterEl.value.trim();
       const q = filter ? (filter.includes("://") || filter.includes(".") ? "?uri=" : "?prefix=") + encodeURIComponent(filter) : "";
+      const aboutQuery = refreshUrls ? (q ? q + "&refresh=true" : "?refresh=true") : q;
       try {
-        const [status, about, notes, witnesses] = await Promise.all([
+        const about = await api("/domains/" + space + "/about" + aboutQuery);
+        const [status, notes, witnesses] = await Promise.all([
           api("/domains/" + space + "/status"),
-          api("/domains/" + space + "/about" + q),
           api("/domains/" + space + "/notes" + q),
           api("/domains/" + space + "/witnesses" + (filter && !q.startsWith("?uri=") ? "?prefix=" + encodeURIComponent(filter) : "")),
         ]);
@@ -187,7 +188,7 @@ export function renderWebUi(initialSpace = "demo"): Response {
         panels.notes.innerHTML = (notes.notes || []).length === 0
           ? '<div class="card muted">No notes in this space yet.</div>'
           : notes.notes.map((n) =>
-              '<div class="card"><div class="item-head"><strong>' + esc(n.id) + '</strong><span class="muted mono">' + esc(n.path) + " · " + n.claim_count + ' claims</span></div>' +
+              '<div class="card"><div class="item-head"><strong>' + esc(n.id) + '</strong><span>' + badge(n.verdict || "unchecked") + ' <span class="muted mono">' + esc(n.path) + " · " + n.claim_count + ' claims</span></span></div>' +
               '<div class="muted mono" style="margin-top:4px">' + esc(n.r2_key) + (n.namespace ? " · ns " + esc(n.namespace) : "") + "</div>" +
               '<div style="margin-top:8px"><button data-inspect-note="' + esc(n.id) + '">Inspect source &amp; latest check</button></div>' +
               '<div id="note-detail-' + esc(n.id) + '"></div></div>'
@@ -231,24 +232,16 @@ export function renderWebUi(initialSpace = "demo"): Response {
       });
     });
 
-    document.getElementById("btn-load").addEventListener("click", loadAll);
-    document.getElementById("btn-recheck").addEventListener("click", async () => {
-      const btn = document.getElementById("btn-recheck");
+    document.getElementById("btn-load").addEventListener("click", () => loadAll(false));
+    document.getElementById("btn-refresh").addEventListener("click", async () => {
+      const btn = document.getElementById("btn-refresh");
       btn.disabled = true;
-      btn.textContent = "Rechecking...";
+      btn.textContent = "Refreshing...";
       try {
-        const space = encodeURIComponent(spaceEl.value.trim() || "demo");
-        await api("/domains/" + space + "/recheck", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ refresh: true }),
-        });
-        await loadAll();
-      } catch (e) {
-        showError(e.message || String(e));
+        await loadAll(true);
       } finally {
         btn.disabled = false;
-        btn.textContent = "Recheck";
+        btn.textContent = "Refresh URLs";
       }
     });
 

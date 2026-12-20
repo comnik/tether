@@ -2,9 +2,9 @@
 
 ## Sub-features
 
-- **Note upsert (`PUT /domains/:space/notes`):** Stores immutable raw `.brief` or `.md` source content-addressed in R2 (`BLOBS`), compiles/links the brief against stored namespaces via WASM, and updates the DO's `notes` and bi-directional `edges` tables.
-- **Bi-directional note listing & reverse lookup (`GET /domains/:space/notes`):** Lists all notes in a domain space, or finds every note citing an exact witness URI (`?uri=`) or URI prefix (`?prefix=`).
-- **Single-note inspection (`GET /domains/:space/notes/:id`):** Returns a single note's metadata, cited witness edges, latest check verdict, and optional `?include=source,report`.
+- **Note upsert (`PUT /domains/:space/notes`):** Stores immutable raw `.brief` or `.md` source content-addressed in R2 (`BLOBS`), enforces CAS via `expected_sha256` (HTTP `409` on mismatch), compiles/links the brief against stored namespaces via WASM, marks the note dirty for lazy read-repair, and updates `notes` and bi-directional `edges`.
+- **Bi-directional note listing & reverse lookup (`GET /domains/:space/notes`):** Lists notes with live `verdict`, `drifted`, `dirty`, and `checked_at` fields (repairs dirty notes unless `?repair=false`), optionally filtered by exact witness URI (`?uri=`) or URI prefix (`?prefix=`).
+- **Single-note inspection (`GET /domains/:space/notes/:id`):** Repairs the note if dirty and returns its live metadata, cited witness edges, latest check summary, and optional `?include=source,report`.
 - **Note deletion (`DELETE /domains/:space/notes/:id`):** Removes a note and its rows from `edges` while preserving immutable R2 blobs for historical check auditability.
 
 <!--
@@ -14,10 +14,10 @@
 (claim "PUT /domains/:space/notes encodes body.source as UTF-8, stores it content-addressed in env.BLOBS via putContentAddressedBlob, and forwards metadata without source to POST /notes/commit on the DO"
   (witness "../../src/index.ts"))
 
-(claim "GET /notes in GroundedDomainDO filters by exact witness uri, by witness prefix via LIKE, or lists all notes ordered by updated_at descending"
+(claim "GET /notes in GroundedDomainDO filters by exact witness uri, by witness prefix via LIKE, or lists all notes ordered by updated_at descending, repairing dirty notes by default and returning verdict and drifted fields"
   (witness "../../src/domain-do.ts"))
 
-(claim "GET /domains/:space/notes/:id returns a single note's metadata, cited witness edges, and latest check summary, with optional source and report inclusion"
+(claim "GET /domains/:space/notes/:id repairs the note if dirty and returns its metadata, cited witness edges, and latest check summary, with optional source and report inclusion"
   (witness "../../src/index.ts" "../../src/domain-do.ts"))
 
 (claim "DELETE /domains/:space/notes/:id deletes the note from notes and removes its rows from edges without deleting immutable R2 blobs"

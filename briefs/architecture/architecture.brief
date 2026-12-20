@@ -192,48 +192,51 @@
 (detail
   (claim "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or otherwise lists all notes"
     (witness "../../src/domain-do.ts"))
-  (claim "POST /check queries edges by note_id to discover cited witness URIs for the selected notes"
+  (claim "dirtyNotesForWitness queries edges by witness_uri to mark citing notes dirty and increment dirty_gen"
+    (witness "../../src/domain-do.ts"))
+  (claim "repairDirtyBatch queries edges by note_id to discover cited witness URIs for dirty notes"
     (witness "../../src/domain-do.ts"))
 
   (claim "SQLite edges support both note-to-witness and witness-to-note lookups"
     (and
       "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, and oracle_cache"
       "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or otherwise lists all notes"
-      "POST /check queries edges by note_id to discover cited witness URIs for the selected notes")))
+      "dirtyNotesForWitness queries edges by witness_uri to mark citing notes dirty and increment dirty_gen"
+      "repairDirtyBatch queries edges by note_id to discover cited witness URIs for dirty notes")))
 
-;; ── 6. Verification Lifecycle & Oracle Integration ───────────────────────────
+;; ── 6. Always-Fresh Lazy Read-Repair, Single-Flight Coalescing & CAS ─────────
 
 (detail
-  (claim "POST /check selects target notes by non-empty note_ids, else by witness_uri, else by witness_prefix, else all notes, returning early when none match"
+  (claim "POST /witnesses/commit dirties citing notes via dirtyNotesForWitness only when content_sha256 changes, and DELETE /witnesses dirties citing notes"
     (witness "../../src/domain-do.ts"))
-  (claim "POST /check loads all stored namespaces and available cited witness blobs into one WasmCheckSession and frees it in a finally block"
+  (claim "Creating, updating, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
     (witness "../../src/domain-do.ts"))
-  (claim "POST /check skips missing witness blobs so autoground handles missing witnesses, while throwing if a target note blob is missing from BLOBS"
+  (claim "GroundedDomainDO, src/index.ts, and src/mcp.ts expose no /check or /recheck route or tool; reads at GET /about, GET /notes, GET /notes/:id, and GET /status call ensureFresh to repair dirty notes on demand"
+    (witness "../../src/domain-do.ts" "../../src/index.ts" "../../src/mcp.ts"))
+  (claim "ensureFresh uses the per-note inflightRepairs map keyed by note id and dirty_gen so concurrent readers coalesce onto a single repairDirtyBatch promise"
     (witness "../../src/domain-do.ts"))
-  (claim "POST /check resolves pending digests from SQLite oracle_cache before draining batches"
+  (claim "repairDirtyBatch loads namespaces and available cited witness blobs into one WasmCheckSession, resolves oracle_cache hits before running drained batches in parallel with runJevBatch, persists newly resolved answers and checks, and clears dirty only when dirty_gen still matches"
     (witness "../../src/domain-do.ts"))
-  (claim "POST /check submits all selected notes into the shared WasmCheckSession and executes drained batches in parallel via Promise.all and runJevBatch"
+  (claim "repairDirtyBatch skips missing witness blobs while throwing if a target note blob is missing from BLOBS, catches batch errors via session.failBatch, and frees the WasmCheckSession in a finally block"
     (witness "../../src/domain-do.ts"))
-  (claim "POST /check writes newly resolved oracle answers into SQLite oracle_cache and calls failBatch on transport errors"
-    (witness "../../src/domain-do.ts"))
-  (claim "POST /check settles all submitted briefs and inserts a timestamped check row per brief into the checks table"
+  (claim "POST /notes/publish and POST /notes/commit enforce compare-and-swap via checkCas both before async work and right before SQLite writes, returning HTTP 409 on missing or mismatched expected_sha256 for existing notes"
     (witness "../../src/domain-do.ts"))
 
-  (claim "POST /check runs a cache-aware, batched multi-brief verification pipeline and records check history in SQLite"
+  (claim "Tether keeps reads fresh via downstream dirtying and single-flight read-repair, enforces CAS on note writes, and exposes no manual check or recheck API"
     (and
-      "POST /check selects target notes by non-empty note_ids, else by witness_uri, else by witness_prefix, else all notes, returning early when none match"
-      "POST /check loads all stored namespaces and available cited witness blobs into one WasmCheckSession and frees it in a finally block"
-      "POST /check resolves pending digests from SQLite oracle_cache before draining batches"
-      "POST /check submits all selected notes into the shared WasmCheckSession and executes drained batches in parallel via Promise.all and runJevBatch"
-      "POST /check writes newly resolved oracle answers into SQLite oracle_cache and calls failBatch on transport errors"
-      "POST /check settles all submitted briefs and inserts a timestamped check row per brief into the checks table")))
+      "POST /witnesses/commit dirties citing notes via dirtyNotesForWitness only when content_sha256 changes, and DELETE /witnesses dirties citing notes"
+      "Creating, updating, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
+      "GroundedDomainDO, src/index.ts, and src/mcp.ts expose no /check or /recheck route or tool; reads at GET /about, GET /notes, GET /notes/:id, and GET /status call ensureFresh to repair dirty notes on demand"
+      "ensureFresh uses the per-note inflightRepairs map keyed by note id and dirty_gen so concurrent readers coalesce onto a single repairDirtyBatch promise"
+      "repairDirtyBatch loads namespaces and available cited witness blobs into one WasmCheckSession, resolves oracle_cache hits before running drained batches in parallel with runJevBatch, persists newly resolved answers and checks, and clears dirty only when dirty_gen still matches"
+      "POST /notes/publish and POST /notes/commit enforce compare-and-swap via checkCas both before async work and right before SQLite writes, returning HTTP 409 on missing or mismatched expected_sha256 for existing notes")))
 
 (detail
   (claim "runJevBatch invokes ai.run on the Workers AI binding using typesafe/jev-1.14.0 as its default model id and default AI Gateway"
     (witness "../../src/jev.ts"))
   (claim "runJevBatch strips body.model by default, forwards non-empty batch headers via extraHeaders, and unwraps Cloudflare's Completed result envelope"
     (witness "../../src/jev.ts"))
-  (claim "GroundedDomainDO calls runJevBatch with this.env.AI during POST /check"
+  (claim "GroundedDomainDO calls runJevBatch with this.env.AI during publish and repairDirtyBatch"
     (witness "../../src/domain-do.ts"))
   (claim "runJevSmokeTest exercises both multi-brief text batching with claim deduplication and an optional 280x280 PNG image witness through WasmCheckSession and runJevBatch"
     (witness "../../src/smoke.ts"))
@@ -243,5 +246,5 @@
   (claim "Both GroundedDomainDO and runJevSmokeTest invoke Workers AI through runJevBatch"
     (and
       "runJevBatch invokes ai.run on the Workers AI binding using typesafe/jev-1.14.0 as its default model id and default AI Gateway"
-      "GroundedDomainDO calls runJevBatch with this.env.AI during POST /check"
+      "GroundedDomainDO calls runJevBatch with this.env.AI during publish and repairDirtyBatch"
       "runJevSmokeTest exercises both multi-brief text batching with claim deduplication and an optional 280x280 PNG image witness through WasmCheckSession and runJevBatch")))

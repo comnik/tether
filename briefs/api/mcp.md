@@ -1,18 +1,20 @@
-# Agent Interface (publish, about, recheck & MCP)
+# Agent Interface (publish, about & MCP)
 
 ## Sub-features
 
-- **Check-gated publish (`POST /domains/:space/publish` / MCP `publish`):** Verifies a brief before indexing it. If any claim fails verification, returns HTTP `422` (`isError: true` in MCP) with a structured `failures` trace without modifying `notes` or `edges`. If all claims pass (`verdict === "true"`), atomically indexes `notes`, bi-directional `edges`, and `checks`.
-- **Grounded lookup (`GET /domains/:space/about` / MCP `about`):** Queries citing notes for a witness `?uri=` or `?prefix=` (or the whole space) and returns **only currently-verified claims** (`value === "true"` and not assumed) plus explicit `(assume ...)` statements, while listing drifted and unchecked notes separately.
-- **Drift-aware recheck (`POST /domains/:space/recheck` / MCP `recheck`):** Re-verifies selected notes through `CachingOracle<JevBatcher>` + DO SQLite `oracle_cache` and reports per-note `drift` (`previous_verdict`, `verdict`, `drifted`).
-- **Streamable HTTP MCP (`POST /mcp`, `POST /domains/:space/mcp`):** Exposes tools (`publish`, `about`, `recheck`, `put_witness`, `list_notes`, `get_note`, `list_witnesses`, `status`, `read_skill`), `initialize.instructions`, MCP Resources (`tether://skills/<name>`), and MCP Prompts for bundled `autoground` skills over JSON-RPC 2.0 (`protocolVersion: "2025-03-26"`), protected by the same `AUTH_TOKEN` Bearer middleware.
+- **Check-gated CAS publish (`POST /domains/:space/publish` / MCP `publish`):** Enforces compare-and-swap via `expected_sha256` (omitted on create, required to match current `content_sha256` on update; HTTP `409 Conflict` on mismatch) and verifies the brief before indexing it. If any claim fails verification, returns HTTP `422` (`isError: true` in MCP) with a structured `failures` trace without modifying `notes` or `edges`. If all claims pass (`verdict === "true"`), re-checks CAS atomically and indexes `notes`, bi-directional `edges`, and `checks`.
+- **Always-fresh grounded lookup (`GET /domains/:space/about` / MCP `about`):** Repairs any dirty matching notes via single-flight `ensureFresh` before returning **only currently-verified claims** (`value === "true"` and not assumed) plus explicit `(assume ...)` statements, while listing drifted notes separately. Optional `refresh: true` refreshes tracked `https://` URL witnesses via `If-None-Match`.
+- **Streamable HTTP MCP (`POST /mcp`, `POST /domains/:space/mcp`):** Exposes tools (`publish`, `about`, `put_witness`, `list_notes`, `get_note`, `delete_note`, `list_witnesses`, `delete_witness`, `status`, `read_skill`), `initialize.instructions`, MCP Resources (`tether://skills/<name>`), and MCP Prompts for bundled `autoground` skills over JSON-RPC 2.0 (`protocolVersion: "2025-03-26"`), protected by the same `AUTH_TOKEN` Bearer middleware.
 
 <!--
 ```brief
 (ns tether.api.mcp)
 
-(claim "POST /domains/:space/publish encodes body.source as UTF-8, writes it to env.BLOBS via putContentAddressedBlob, and forwards metadata without source to POST /notes/publish on the DO"
+(claim "POST /domains/:space/publish encodes body.source as UTF-8, writes it to env.BLOBS via putContentAddressedBlob, and forwards metadata including expected_sha256 without source to POST /notes/publish on the DO"
   (witness "../../src/index.ts"))
+
+(claim "POST /notes/publish enforces CAS via checkCas both before verification and before SQLite commit, returning HTTP 409 on conflict"
+  (witness "../../src/domain-do.ts"))
 
 (claim "POST /notes/publish returns HTTP 422 with published false and structured failures when report.verdict is not true, without inserting into notes, edges, or checks"
   (witness "../../src/domain-do.ts"))
@@ -20,13 +22,10 @@
 (claim "POST /notes/publish upserts notes, replaces edges, and inserts a row into checks when report.verdict is true"
   (witness "../../src/domain-do.ts"))
 
-(claim "GET /about populates claims only from report.claims entries whose value is true and assumed is falsy in each note's latest check"
+(claim "GET /about calls ensureFresh on matching notes and populates claims only from report.claims entries whose value is true and assumed is falsy in each note's latest check"
   (witness "../../src/domain-do.ts"))
 
 (claim "GET /about returns assumptions from notes contributing verified claims, drifted_notes for notes whose latest verdict is not true, and unchecked_note_ids for notes with no check rows"
-  (witness "../../src/domain-do.ts"))
-
-(claim "POST /recheck routes to handleCheck, which compares each checked note's previous latest verdict with its new verdict and returns a drift array"
   (witness "../../src/domain-do.ts"))
 ```
 -->
@@ -34,12 +33,11 @@
 ## How to reach it
 
 - HTTP endpoints:
-  - `POST /domains/:space/publish` (`{ id, path?, source, is_markdown?, model? }`)
-  - `GET /domains/:space/about` (`?uri=<exact>` or `?prefix=<dir/>`)
-  - `POST /domains/:space/recheck` (`{ note_ids?, witness_uri?, witness_prefix?, model? }`)
+  - `POST /domains/:space/publish` (`{ id, path?, source, expected_sha256?, is_markdown?, model?, refresh? }`)
+  - `GET /domains/:space/about` (`?uri=<exact>`, `?prefix=<dir/>`, `?refresh=true`)
 - Streamable HTTP MCP endpoints:
   - `POST /mcp` (tools require `space` argument)
-  - `POST /domains/:space/mcp` (pre-binds `space` to `:space`)
+  - `POST /domains/:space/mcp` (pre-binds and pins `space` to `:space`)
 
 <!--
 ```brief
@@ -49,10 +47,10 @@
 (claim "handleMcpRequest implements JSON-RPC 2.0 methods initialize (returning instructions and tools, resources, prompts capabilities), notifications/initialized, ping, tools/list, tools/call, resources/list, resources/read, prompts/list, and prompts/get"
   (witness "../../src/mcp.ts"))
 
-(claim "tools/list in src/mcp.ts exposes tools publish, about, recheck, put_witness, list_notes, get_note, list_witnesses, status, and read_skill"
+(claim "tools/list in src/mcp.ts exposes tools publish, about, put_witness, list_notes, get_note, delete_note, list_witnesses, delete_witness, status, and read_skill"
   (witness "../../src/mcp.ts"))
 
-(claim "In src/mcp.ts, get_note reads GET /notes/:id from GroundedDomainDO with include_source defaulting to true and optional include_report"
+(claim "In src/mcp.ts, get_note reads GET /notes/:id from GroundedDomainDO with include_source defaulting to true and optional include_report, while delete_note and delete_witness invoke DELETE on the DO"
   (witness "../../src/mcp.ts"))
 
 (claim "src/skills.ts bundles the 7 autoground skills (brief-language, brief, verify, link, create-grounded-feature-map, ground-feature-map, briefmode) under tether://skills/<name>"
@@ -64,7 +62,7 @@
 
 - **No upload bytes through the DO over MCP:** MCP `publish` and `put_witness` write payload bytes to `env.BLOBS` via `putContentAddressedBlob` in the stateless Worker before calling `POST /notes/publish` or `POST /witnesses/commit` on `GroundedDomainDO`.
 - **Warm cache on failed publish:** Even when `POST /notes/publish` bounces back HTTP `422`, newly resolved oracle answers from that attempt are still persisted in `oracle_cache` so the agent's tightened retry reuses verified sub-claims.
-- **Unchecked notes never leak into `about`:** Notes without a row in `checks` are listed under `unchecked_note_ids` and contribute zero claims to `claims`.
+- **No manual `recheck` tool:** Witness and namespace writes cheaply dirty downstream notes, and reads automatically repair them on demand.
 
 <!--
 ```brief

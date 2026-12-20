@@ -7,6 +7,7 @@ import {
   refreshTrackedUrlWitnesses,
 } from "./fetch-witness";
 import { handleGitHubWebhook } from "./github-webhook";
+import { WORKERS_AI_JEV_MODEL } from "./jev";
 import { handleMcpRequest } from "./mcp";
 import { runJevSmokeTest } from "./smoke";
 import { renderWebUi } from "./ui";
@@ -54,6 +55,7 @@ async function handleWorkerPutNote(
     id?: string;
     path?: string;
     source?: string;
+    expected_sha256?: string | null;
     is_markdown?: boolean;
   };
   if (!body.id || typeof body.source !== "string") {
@@ -79,6 +81,7 @@ async function handleWorkerPutNote(
         path: notePath,
         r2_key: stored.r2_key,
         content_sha256: stored.content_sha256,
+        expected_sha256: body.expected_sha256,
         is_markdown: isMarkdown,
         deduplicated: stored.deduplicated,
       }),
@@ -95,6 +98,7 @@ async function handleWorkerPublishNote(
     id?: string;
     path?: string;
     source?: string;
+    expected_sha256?: string | null;
     is_markdown?: boolean;
     model?: string;
     refresh?: boolean;
@@ -130,44 +134,10 @@ async function handleWorkerPublishNote(
         path: notePath,
         r2_key: stored.r2_key,
         content_sha256: stored.content_sha256,
+        expected_sha256: body.expected_sha256,
         is_markdown: isMarkdown,
         model: body.model,
         deduplicated: stored.deduplicated,
-      }),
-    }),
-  );
-}
-
-async function handleWorkerRecheck(
-  request: Request,
-  env: Env,
-  stub: DurableObjectStub<GroundedDomainDO>,
-): Promise<Response> {
-  const body = (await request.json().catch(() => ({}))) as {
-    note_ids?: string[];
-    witness_uri?: string;
-    witness_prefix?: string;
-    model?: string;
-    refresh?: boolean;
-  };
-  const shouldRefresh = body.refresh ?? true;
-  if (shouldRefresh) {
-    await refreshTrackedUrlWitnesses(env, stub, {
-      witness_uri: body.witness_uri,
-      witness_prefix: body.witness_prefix,
-    });
-  }
-  const recheckUrl = new URL(request.url);
-  recheckUrl.pathname = "/recheck";
-  return stub.fetch(
-    new Request(recheckUrl.toString(), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        note_ids: body.note_ids,
-        witness_uri: body.witness_uri,
-        witness_prefix: body.witness_prefix,
-        model: body.model,
       }),
     }),
   );
@@ -293,11 +263,16 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/health") {
+      const wasmInfo = getEngineInfo();
       return Response.json({
         ok: true,
         service: "tether",
         auth_enabled: Boolean(env.AUTH_TOKEN),
-        engine: getEngineInfo(),
+        engine: {
+          ...wasmInfo,
+          default_model: WORKERS_AI_JEV_MODEL,
+          wasm_default_model: wasmInfo.default_model,
+        },
       });
     }
 
@@ -385,8 +360,15 @@ export default {
       if (request.method === "POST" && subpath === "/publish") {
         return await handleWorkerPublishNote(request, env, stub);
       }
-      if (request.method === "POST" && subpath === "/recheck") {
-        return await handleWorkerRecheck(request, env, stub);
+      if (
+        request.method === "GET" &&
+        url.searchParams.get("refresh") === "true" &&
+        (subpath === "/about" || subpath === "/notes" || subpath.startsWith("/notes/"))
+      ) {
+        await refreshTrackedUrlWitnesses(env, stub, {
+          witness_uri: url.searchParams.get("uri") ?? undefined,
+          witness_prefix: url.searchParams.get("prefix") ?? undefined,
+        });
       }
       if (request.method === "PUT" && subpath === "/witnesses") {
         return await handleWorkerPutWitness(request, env, stub);
@@ -416,20 +398,18 @@ export default {
           "POST /domains/:space/mcp",
           "GET /domains/:space/status",
           "POST /domains/:space/publish",
-          "GET /domains/:space/about?uri=...&prefix=...",
-          "POST /domains/:space/recheck",
+          "GET /domains/:space/about?uri=...&prefix=...&refresh=true",
           "POST /domains/:space/webhooks/github",
           "PUT /domains/:space/notes",
           "POST /domains/:space/notes/commit",
-          "GET /domains/:space/notes?uri=...&prefix=...",
-          "GET /domains/:space/notes/:id?include=source,report",
+          "GET /domains/:space/notes?uri=...&prefix=...&refresh=true",
+          "GET /domains/:space/notes/:id?include=source,report&refresh=true",
           "DELETE /domains/:space/notes/:id",
           "GET /domains/:space/notes/:id/checks?limit=...&include=report",
           "PUT /domains/:space/witnesses",
           "POST /domains/:space/witnesses/commit",
           "GET /domains/:space/witnesses?uri=...&prefix=...&include=blob",
           "DELETE /domains/:space/witnesses?uri=...",
-          "POST /domains/:space/check",
         ],
       },
       { status: 404 },
