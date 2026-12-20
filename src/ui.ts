@@ -9,6 +9,9 @@ export function renderWebUi(initialSpace = "demo"): Response {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>⊩ tether · ${safeSpace}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,800;0,9..40,900;1,9..40,400;1,9..40,500&family=IBM+Plex+Mono:ital,wght@0,400;0,500;1,400;1,500&display=swap" />
   <style>${UI_STYLES}</style>
 </head>
 <body data-initial-space="${safeSpace}">
@@ -38,17 +41,17 @@ export function renderWebUi(initialSpace = "demo"): Response {
 
       <div class="sidebar-foot">
         <button id="btn-theme" type="button" title="Switch color theme">◐ Auto</button>
-        <button id="btn-auth" type="button" class="hidden" title="Configure AUTH_TOKEN">🔒 Unlock</button>
+        <button id="btn-auth" type="button" class="hidden" title="Configure AUTH_TOKEN">Unlock</button>
       </div>
     </aside>
 
     <div class="workspace">
       <header class="topbar">
         <button class="icon-btn" id="btn-toggle-sidebar" title="Toggle sidebar ([)">☰</button>
-        <div class="trail-list" id="trail-list" aria-label="Open wiki panes"></div>
+        <div class="trail-list" id="trail-list" aria-label="Open wiki sheets"></div>
         <div class="topbar-actions">
-          <button class="icon-btn hidden" id="btn-close-others" title="Close other panes">Close others</button>
-          <button class="icon-btn" id="btn-layout" title="Toggle Focus / Multi-pane stack">▭ Focus</button>
+          <button class="btn-subtle hidden" id="btn-close-others" title="Close other sheets" style="padding:4px 10px;font-size:13px">Close others</button>
+          <button class="btn-subtle" id="btn-layout" title="Toggle Focus / Stack view" style="padding:4px 10px;font-size:13px">Focus view</button>
         </div>
       </header>
 
@@ -65,7 +68,7 @@ export function renderWebUi(initialSpace = "demo"): Response {
       </div>
       <div class="cmd-results" id="cmd-results"></div>
       <div class="cmd-foot">
-        <span>↑↓ navigate · ↵ open · ⇧↵ stack side-by-side</span>
+        <span>↑↓ navigate · ↵ open · ⇧↵ stack beside</span>
         <span>[ toggle sidebar</span>
       </div>
     </div>

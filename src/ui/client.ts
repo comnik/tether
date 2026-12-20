@@ -22,7 +22,6 @@ export const UI_CLIENT_SCRIPT = `
     focusedPaneId: null,
     witnessFilter: "",
     overviewFilter: "",
-    overviewOnlyDrifted: false,
     cmdOpen: false,
     cmdQuery: "",
     cmdIndex: 0,
@@ -86,6 +85,13 @@ export const UI_CLIENT_SCRIPT = `
     if (diff < 86400000) return Math.floor(diff / 3600000) + "h ago";
     return Math.floor(diff / 86400000) + "d ago";
   }
+
+  const WAVY_DIVIDER =
+    '<div class="wavy-divider" aria-hidden="true">' +
+      '<svg viewBox="0 0 112 10" fill="none"><path d="M1 5 Q5 1 9 5 T17 5 T25 5 T33 5 T41 5 T49 5 T57 5 T65 5 T73 5 T81 5 T89 5 T97 5 T105 5 T111 5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>' +
+      '<span class="wavy-glyph">⊩</span>' +
+      '<svg viewBox="0 0 112 10" fill="none"><path d="M1 5 Q5 1 9 5 T17 5 T25 5 T33 5 T41 5 T49 5 T57 5 T65 5 T73 5 T81 5 T89 5 T97 5 T105 5 T111 5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>' +
+    "</div>";
 
   let toastTimer = null;
   function toast(msg) {
@@ -251,7 +257,6 @@ export const UI_CLIENT_SCRIPT = `
     } else if (append) {
       state.panes = [...state.panes, pane];
     } else if (fromPaneIndex >= 0) {
-      // Federated Wiki behavior: open to the right of the pane where the link was clicked
       state.panes = [...state.panes.slice(0, fromPaneIndex + 1), pane];
     } else {
       state.panes = [pane];
@@ -291,7 +296,6 @@ export const UI_CLIENT_SCRIPT = `
           "/domains/" + sp + "/notes/" + encodeNotePath(pane.key) + "?include=source,report"
         );
         state.noteCache.set(pane.key, detail);
-        // Sync updated verdict into sidebar notes list
         const idx = state.notes.findIndex((n) => n.path === pane.key);
         if (idx >= 0 && detail.note) {
           state.notes[idx] = {
@@ -429,7 +433,6 @@ export const UI_CLIENT_SCRIPT = `
     const sp = encodeURIComponent(state.space);
     try {
       state.authLocked = false;
-      // Load fast metadata first, then live about claims
       const [status, notesData, witnessesData, aboutData] = await Promise.all([
         apiJson("/domains/" + sp + "/status?repair=false"),
         apiJson("/domains/" + sp + "/notes?repair=false"),
@@ -440,7 +443,7 @@ export const UI_CLIENT_SCRIPT = `
       state.notes = notesData.notes || [];
       state.witnesses = witnessesData.witnesses || [];
       state.about = aboutData;
-      // Refresh status counts after about's lazy repair completed
+
       apiJson("/domains/" + sp + "/status?repair=false").then((freshStatus) => {
         state.status = freshStatus;
         renderOverviewIfOpen();
@@ -469,33 +472,28 @@ export const UI_CLIENT_SCRIPT = `
     }
   }
 
-  /* ── Safe Lightweight Markdown + Inline Brief Renderer ──────────────── */
+  /* ── Safe Lightweight Markdown Renderer ─────────────────────────────── */
 
   function renderInlineMd(text) {
     let s = esc(text);
-    // Inline code first (protect with placeholder)
     const codes = [];
     s = s.replace(/\`([^\`]+)\`/g, (_, code) => {
       const idx = codes.length;
       codes.push("<code>" + code + "</code>");
       return "\\u0000C" + idx + "\\u0000";
     });
-    // Links [label](url)
     s = s.replace(/\\[([^\\]]+)\\]\\(([^)]+)\\)/g, (_, label, url) => {
       const href = safeHref(url);
       const ext = href.startsWith("http") ? ' target="_blank" rel="noopener noreferrer"' : "";
       return '<a href="' + esc(href) + '"' + ext + ">" + label + "</a>";
     });
-    // Bold & italic
     s = s.replace(/\\*\\*([^*]+)\\*\\*/g, "<strong>$1</strong>");
     s = s.replace(/\\*([^*]+)\\*/g, "<em>$1</em>");
-    // Restore inline code
     s = s.replace(/\\u0000C(\\d+)\\u0000/g, (_, idx) => codes[Number(idx)] || "");
     return s;
   }
 
   function renderMarkdown(md) {
-    // Strip HTML comments wrapping brief fences so prose stays super readable
     const cleaned = String(md || "").replace(/<!--\\s*\`\`\`brief[\\s\\S]*?\`\`\`\\s*-->/g, "");
     const lines = cleaned.replace(/\\r\\n/g, "\\n").split("\\n");
     const out = [];
@@ -504,7 +502,6 @@ export const UI_CLIENT_SCRIPT = `
     while (i < lines.length) {
       const line = lines[i];
 
-      // Fenced code blocks
       const fence = line.match(/^\`\`\`([a-zA-Z0-9_-]*)/);
       if (fence) {
         const lang = fence[1] || "";
@@ -515,10 +512,7 @@ export const UI_CLIENT_SCRIPT = `
           i++;
         }
         i++;
-        if (lang === "brief") {
-          // Brief fences are rendered interactively in the Verified Claims section
-          continue;
-        }
+        if (lang === "brief") continue;
         out.push("<pre><code>" + esc(buf.join("\\n")) + "</code></pre>");
         continue;
       }
@@ -528,7 +522,6 @@ export const UI_CLIENT_SCRIPT = `
         continue;
       }
 
-      // Headings
       const h = line.match(/^(#{1,4})\\s+(.+)$/);
       if (h) {
         const lvl = h[1].length;
@@ -537,14 +530,12 @@ export const UI_CLIENT_SCRIPT = `
         continue;
       }
 
-      // Horizontal rule
       if (/^([-*_])\\1{2,}\\s*$/.test(line.trim())) {
         out.push("<hr />");
         i++;
         continue;
       }
 
-      // Blockquote
       if (line.startsWith(">")) {
         const buf = [];
         while (i < lines.length && lines[i].startsWith(">")) {
@@ -555,7 +546,6 @@ export const UI_CLIENT_SCRIPT = `
         continue;
       }
 
-      // Table
       if (line.includes("|") && i + 1 < lines.length && /^\\s*\\|?[\\s:-]+\\|[\\s|:-]+$/.test(lines[i + 1])) {
         const splitRow = (r) => r.trim().replace(/^\\|/, "").replace(/\\|$/, "").split("|").map((c) => c.trim());
         const headers = splitRow(line);
@@ -575,7 +565,6 @@ export const UI_CLIENT_SCRIPT = `
         continue;
       }
 
-      // Unordered list
       if (/^\\s*[-*+]\\s+/.test(line)) {
         const items = [];
         while (i < lines.length && /^\\s*[-*+]\\s+/.test(lines[i])) {
@@ -586,7 +575,6 @@ export const UI_CLIENT_SCRIPT = `
         continue;
       }
 
-      // Ordered list
       if (/^\\s*\\d+\\.\\s+/.test(line)) {
         const items = [];
         while (i < lines.length && /^\\s*\\d+\\.\\s+/.test(lines[i])) {
@@ -597,7 +585,6 @@ export const UI_CLIENT_SCRIPT = `
         continue;
       }
 
-      // Paragraph
       const p = [];
       while (
         i < lines.length &&
@@ -641,8 +628,8 @@ export const UI_CLIENT_SCRIPT = `
     return (
       '<div class="code-shell">' +
         '<div class="code-toolbar">' +
-          '<span class="mono">' + esc(label) + " · " + lines.length + " lines</span>" +
-          '<button class="btn-outline" data-copy-id="' + copyId + '" style="padding:2px 8px;font-size:11.5px">Copy</button>' +
+          '<span class="margin-note">' + esc(label) + " · " + lines.length + " lines</span>" +
+          '<button class="btn-subtle" data-copy-id="' + copyId + '" style="padding:4px 10px;font-size:12px">Copy</button>' +
         "</div>" +
         '<div class="code-lines">' + body + "</div>" +
         '<textarea class="hidden" id="' + copyId + '">' + esc(copyPayload) + "</textarea>" +
@@ -660,15 +647,16 @@ export const UI_CLIENT_SCRIPT = `
     return "";
   }
 
-  function verdictPill(v, extra = "") {
+  function verdictBadge(v, extra = "") {
     const label =
-      v === "true" ? "✓ Verified" :
-      v === "false" ? "✗ Drifted" :
-      v === "unknown" ? "? Unknown" :
-      v === "dirty" ? "◌ Dirty" :
-      "○ Unchecked";
+      v === "true" ? "Verified" :
+      v === "false" ? "Drifted" :
+      v === "unknown" ? "Unknown" :
+      v === "dirty" ? "Dirty" :
+      "Unchecked";
     const cls = v === "true" ? "ok" : v === "false" ? "bad" : (v === "unknown" || v === "dirty") ? "unk" : "";
-    return '<span class="pill ' + cls + '">' + label + (extra ? " " + esc(extra) : "") + "</span>";
+    const dotCls = verdictClass(v);
+    return '<span class="badge ' + cls + '"><span class="dot ' + dotCls + '"></span>' + label + (extra ? " · " + esc(extra) : "") + "</span>";
   }
 
   /* ── Roam-style Recursive Proof Tree Renderer ───────────────────────── */
@@ -684,17 +672,17 @@ export const UI_CLIENT_SCRIPT = `
     const iconChar = node.assumed ? "A" : node.value === "true" ? "✓" : node.value === "false" ? "✗" : "?";
 
     const cites = (node.cites || []).map((uri) => (
-      '<button class="wiki-chip witness-chip" data-open-kind="witness" data-open-key="' + esc(uri) +
-      '" data-from-pane="' + paneIndex + '" title="' + esc(uri) + '">◈ ' + esc(shortUri(uri)) + "</button>"
+      '<button class="wiki-link witness-link" data-open-kind="witness" data-open-key="' + esc(uri) +
+      '" data-from-pane="' + paneIndex + '" title="' + esc(uri) + '">' + esc(shortUri(uri)) + "</button>"
     )).join("");
 
     const conf = node.oracle && typeof node.oracle.confidence === "number"
-      ? '<span class="conf-chip" title="Oracle choice: ' + esc(node.oracle.choice || "") +
+      ? '<span class="conf-note" title="Oracle choice: ' + esc(node.oracle.choice || "") +
         (node.oracle.probabilities ? " " + esc(JSON.stringify(node.oracle.probabilities)) : "") +
-        '">' + Math.round(node.oracle.confidence * 100) + "%</span>"
+        '">' + Math.round(node.oracle.confidence * 100) + "% conf</span>"
       : "";
 
-    const assumedBadge = node.assumed ? '<span class="pill unk">assumed</span>' : "";
+    const assumedMark = node.assumed ? '<mark>assumed</mark>' : "";
 
     const failureHtml = node.failure
       ? '<div class="claim-failure">' + esc(node.failure.kind || "failure") + ": " + esc(node.failure.label || "") +
@@ -714,7 +702,7 @@ export const UI_CLIENT_SCRIPT = `
           '<span class="claim-status-icon ' + iconCls + '">' + iconChar + "</span>" +
           '<div class="claim-body">' +
             '<div class="claim-text">' + esc(node.text || node.expanded || "") + "</div>" +
-            ((cites || conf || assumedBadge) ? '<div class="claim-meta">' + assumedBadge + cites + conf + "</div>" : "") +
+            ((cites || conf || assumedMark) ? '<div class="claim-meta">' + assumedMark + cites + conf + "</div>" : "") +
             failureHtml +
           "</div>" +
         "</div>" +
@@ -748,33 +736,33 @@ export const UI_CLIENT_SCRIPT = `
 
     const mcpUrl = location.origin + "/domains/" + encodeURIComponent(state.space) + "/mcp";
 
-    const emptyOnboarding = state.notes.length === 0
-      ? '<div class="callout">' +
-          '<div class="callout-title">Space "' + esc(state.space) + '" is empty</div>' +
-          '<p style="margin:0 0 10px;color:var(--fg-soft)">Point any MCP-capable agent at this space-pinned endpoint to start publishing verified notes:</p>' +
-          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
-            '<code class="mono" style="padding:5px 8px;background:var(--surface);border:1px solid var(--border);border-radius:6px">' + esc(mcpUrl) + "</code>" +
-            '<button class="btn-outline" data-copy-raw="' + esc(mcpUrl) + '">Copy MCP URL</button>' +
+    const pagesOrOnboarding = state.notes.length === 0
+      ? '<div class="midnight-band">' +
+          '<strong>Space "' + esc(state.space) + '" is ready for its first note</strong>' +
+          '<p>Point any MCP agent at this space-pinned endpoint to publish self-verifying briefs.</p>' +
+          '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
+            '<code class="midnight-code">' + esc(mcpUrl) + "</code>" +
+            '<button class="btn-primary" data-copy-raw="' + esc(mcpUrl) + '" style="padding:8px 14px;font-size:13px">Copy MCP URL</button>' +
           "</div>" +
         "</div>"
-      : '<div class="section-heading"><span>Pages (' + state.notes.length + ')</span></div>' +
-        '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px">' +
+      : '<div class="section-heading"><span>Pages</span><span class="margin-note">' + state.notes.length + " in this space</span></div>" +
+        '<div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-bottom:16px">' +
         state.notes.map((n) => (
-          '<button class="wiki-chip" data-open-kind="note" data-open-key="' + esc(n.path) +
-          '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(n.verdict) + '"></span> ' +
+          '<button class="wiki-link" data-open-kind="note" data-open-key="' + esc(n.path) +
+          '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(n.verdict) + '"></span>' +
           esc(n.path) + "</button>"
         )).join("") +
         "</div>";
 
     const driftedBlock = drifted.length > 0
       ? '<div class="callout danger">' +
-          '<div class="callout-title">✗ Drifted Notes (' + drifted.length + ")</div>" +
-          '<div style="display:flex;flex-direction:column;gap:6px">' +
+          '<div class="callout-title">Drifted notes (' + drifted.length + ")</div>" +
+          '<div style="display:flex;flex-direction:column;gap:8px">' +
           drifted.map((d) => (
-            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
-              '<button class="wiki-chip" data-open-kind="note" data-open-key="' + esc(d.path) +
-              '" data-from-pane="' + paneIndex + '">▤ ' + esc(d.path) + "</button>" +
-              verdictPill(d.verdict) +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px">' +
+              '<button class="wiki-link" data-open-kind="note" data-open-key="' + esc(d.path) +
+              '" data-from-pane="' + paneIndex + '">' + esc(d.path) + "</button>" +
+              verdictBadge(d.verdict) +
             "</div>"
           )).join("") +
           "</div></div>"
@@ -782,58 +770,59 @@ export const UI_CLIENT_SCRIPT = `
 
     return (
       '<div class="doc-header">' +
-        '<h1 class="doc-title">⊩ ' + esc(state.space) + "</h1>" +
+        '<h1 class="doc-title">' + esc(state.space) + "</h1>" +
+        '<p class="doc-subtitle">Live, self-verifying knowledge grounded by <code class="mono">autoground</code>.</p>' +
         '<div class="doc-meta">' +
-          '<span>Grounded wiki space</span>' +
-          (state.engineModel ? '<span>·</span><span class="mono">' + esc(state.engineModel) + "</span>" : "") +
-          '<span>·</span><button class="wiki-chip witness-chip" data-copy-raw="' + esc(mcpUrl) + '">Copy MCP URL</button>' +
+          (state.engineModel ? '<span class="margin-note">' + esc(state.engineModel) + "</span><span>·</span>" : "") +
+          '<button class="wiki-link" data-copy-raw="' + esc(mcpUrl) + '">Copy MCP endpoint</button>' +
         "</div>" +
       "</div>" +
-      '<div class="kpi-grid">' +
-        '<div class="kpi-card"><div class="kpi-val ok">' + (v.true ?? 0) + '</div><div class="kpi-lbl">Verified notes</div></div>' +
-        '<div class="kpi-card"><div class="kpi-val' + ((v.false ?? 0) > 0 ? " bad" : "") + '">' + (v.false ?? 0) + '</div><div class="kpi-lbl">Drifted</div></div>' +
-        '<div class="kpi-card"><div class="kpi-val' + (((v.unknown ?? 0) + (v.dirty ?? 0)) > 0 ? " unk" : "") + '">' + ((v.unknown ?? 0) + (v.dirty ?? 0)) + '</div><div class="kpi-lbl">Unknown / Dirty</div></div>' +
-        '<div class="kpi-card"><div class="kpi-val">' + (c.witnesses ?? 0) + '</div><div class="kpi-lbl">Witnesses</div></div>' +
-        '<div class="kpi-card"><div class="kpi-val">' + (c.edges ?? 0) + '</div><div class="kpi-lbl">Links</div></div>' +
-        '<div class="kpi-card"><div class="kpi-val">' + (c.oracle_cache ?? 0) + '</div><div class="kpi-lbl">Cached claims</div></div>' +
+      '<div class="metric-pills">' +
+        '<span class="metric-pill"><span class="dot ok"></span><strong>' + (v.true ?? 0) + "</strong> verified</span>" +
+        '<span class="metric-pill"><span class="dot' + ((v.false ?? 0) > 0 ? " bad" : "") + '"></span><strong>' + (v.false ?? 0) + "</strong> drifted</span>" +
+        (((v.unknown ?? 0) + (v.dirty ?? 0)) > 0
+          ? '<span class="metric-pill"><span class="dot unk"></span><strong>' + ((v.unknown ?? 0) + (v.dirty ?? 0)) + "</strong> pending</span>"
+          : "") +
+        '<span class="metric-pill"><strong>' + (c.witnesses ?? 0) + "</strong> witnesses</span>" +
+        '<span class="metric-pill"><strong>' + (c.edges ?? 0) + "</strong> links</span>" +
+        '<span class="metric-pill"><strong>' + (c.oracle_cache ?? 0) + "</strong> cached claims</span>" +
       "</div>" +
-      emptyOnboarding +
+      pagesOrOnboarding +
       driftedBlock +
       '<div class="filter-bar">' +
         '<input id="overview-filter" placeholder="Filter verified claims, notes, or witness URIs…" value="' + esc(state.overviewFilter) + '" />' +
       "</div>" +
-      '<div class="section-heading"><span>Verified Claims (' + filteredClaims.length + ')</span><span class="muted" style="font-weight:400;text-transform:none;letter-spacing:0">Click any note or witness to stack beside →</span></div>' +
+      '<div class="section-heading"><span>Verified claims (' + filteredClaims.length + ')</span><span class="margin-note">Click any link to stack beside →</span></div>' +
       (filteredClaims.length === 0
         ? '<div class="muted" style="padding:10px 0">No verified claims match this filter.</div>'
         : filteredClaims.map((cl) => (
-            '<div class="ref-card">' +
-              '<div style="display:flex;align-items:flex-start;gap:8px">' +
+            '<div class="ref-row">' +
+              '<div style="display:flex;align-items:flex-start;gap:10px">' +
                 '<span class="claim-status-icon ok" style="margin-top:2px">✓</span>' +
                 '<div style="flex:1;min-width:0">' +
                   '<div class="claim-text">' + esc(cl.text) + "</div>" +
                   '<div class="claim-meta">' +
-                    '<button class="wiki-chip" data-open-kind="note" data-open-key="' + esc(cl.note_path) +
-                    '" data-from-pane="' + paneIndex + '">▤ ' + esc(cl.note_path) + "</button>" +
+                    '<button class="wiki-link" data-open-kind="note" data-open-key="' + esc(cl.note_path) +
+                    '" data-from-pane="' + paneIndex + '">' + esc(cl.note_path) + "</button>" +
                     (cl.cites || []).map((u) => (
-                      '<button class="wiki-chip witness-chip" data-open-kind="witness" data-open-key="' + esc(u) +
-                      '" data-from-pane="' + paneIndex + '" title="' + esc(u) + '">◈ ' + esc(shortUri(u)) + "</button>"
+                      '<button class="wiki-link witness-link" data-open-kind="witness" data-open-key="' + esc(u) +
+                      '" data-from-pane="' + paneIndex + '" title="' + esc(u) + '">' + esc(shortUri(u)) + "</button>"
                     )).join("") +
-                    (cl.oracle ? '<span class="conf-chip">' + Math.round(Number(cl.oracle.confidence) * 100) + "%</span>" : "") +
+                    (cl.oracle ? '<span class="conf-note">' + Math.round(Number(cl.oracle.confidence) * 100) + "% conf</span>" : "") +
                   "</div>" +
                 "</div>" +
               "</div>" +
             "</div>"
           )).join("")) +
       (filteredAssumptions.length > 0
-        ? '<div class="callout warn" style="margin-top:18px">' +
-            '<div class="callout-title">Explicit Assumptions (' + filteredAssumptions.length + ")</div>" +
+        ? '<div class="callout assumptions" style="margin-top:22px">' +
+            '<div class="callout-title">Explicit assumptions (' + filteredAssumptions.length + ")</div>" +
+            '<ul class="assumption-list">' +
             filteredAssumptions.map((a) => (
-              '<div style="margin:6px 0;font-size:13.5px">' +
-                '<div>' + esc(a.text) + "</div>" +
-                '<div style="margin-top:3px"><button class="wiki-chip" data-open-kind="note" data-open-key="' +
-                esc(a.note_path) + '" data-from-pane="' + paneIndex + '">▤ ' + esc(a.note_path) + "</button></div>" +
-              "</div>"
+              "<li><mark>" + esc(a.text) + '</mark> <button class="wiki-link" style="font-style:normal;margin-left:6px" data-open-kind="note" data-open-key="' +
+              esc(a.note_path) + '" data-from-pane="' + paneIndex + '">' + esc(a.note_path) + "</button></li>"
             )).join("") +
+            "</ul>" +
           "</div>"
         : "")
     );
@@ -863,10 +852,10 @@ export const UI_CLIENT_SCRIPT = `
 
   function renderNoteBody(pane, paneIndex) {
     if (pane.loading) {
-      return '<div class="skeleton"><span class="spinner"></span><span>Fetching &amp; verifying note live…</span></div>';
+      return '<div class="skeleton"><span class="spinner"></span><span>Fetching and verifying note live…</span></div>';
     }
     if (pane.error) {
-      return '<div class="callout danger"><div class="callout-title">Error</div><div>' + esc(pane.error) + "</div></div>";
+      return '<div class="callout danger"><div class="callout-title">Could not load note</div><div>' + esc(pane.error) + "</div></div>";
     }
     const detail = state.noteCache.get(pane.key);
     if (!detail) {
@@ -890,15 +879,15 @@ export const UI_CLIENT_SCRIPT = `
       '<div class="doc-header">' +
         '<h1 class="doc-title">' + esc(title) + "</h1>" +
         '<div class="doc-meta">' +
-          verdictPill(note.verdict || "unchecked", scoreStr) +
+          verdictBadge(note.verdict || "unchecked", scoreStr) +
           '<span class="mono">' + esc(pane.key) + "</span>" +
-          (note.namespace ? '<span class="pill accent mono">ns ' + esc(note.namespace) + "</span>" : "") +
-          (note.content_sha256 ? '<span class="mono">sha ' + esc(note.content_sha256.slice(0, 8)) + "</span>" : "") +
-          (check ? '<span>checked ' + esc(relTime(check.checked_at)) + " · " + check.duration_ms + "ms</span>" : "") +
+          (note.namespace ? '<span class="margin-note">ns ' + esc(note.namespace) + "</span>" : "") +
+          (note.content_sha256 ? '<span class="mono muted">sha ' + esc(note.content_sha256.slice(0, 8)) + "</span>" : "") +
+          (check ? '<span class="margin-note">checked ' + esc(relTime(check.checked_at)) + " · " + check.duration_ms + "ms</span>" : "") +
         "</div>" +
         '<div class="seg-tabs">' +
           '<button class="seg-tab' + (pane.tab === "wiki" ? " active" : "") + '" data-pane-tab="wiki" data-pane-id="' + pane.id + '">Wiki</button>' +
-          '<button class="seg-tab' + (pane.tab === "proof" ? " active" : "") + '" data-pane-tab="proof" data-pane-id="' + pane.id + '">Proof Tree (' + claims.length + ")</button>" +
+          '<button class="seg-tab' + (pane.tab === "proof" ? " active" : "") + '" data-pane-tab="proof" data-pane-id="' + pane.id + '">Proof tree (' + claims.length + ")</button>" +
           '<button class="seg-tab' + (pane.tab === "source" ? " active" : "") + '" data-pane-tab="source" data-pane-id="' + pane.id + '">Source</button>' +
           '<button class="seg-tab' + (pane.tab === "history" ? " active" : "") + '" data-pane-tab="history" data-pane-id="' + pane.id + '">History</button>' +
         "</div>" +
@@ -915,7 +904,7 @@ export const UI_CLIENT_SCRIPT = `
       const hist = state.checksCache.get(pane.key);
       if (!hist) {
         ensureNoteChecks(pane);
-        contentHtml = '<div class="skeleton"><span class="spinner"></span><span>Loading check history…</span></div>';
+        contentHtml = '<div class="skeleton"><span class="spinner"></span><span>Loading verification history…</span></div>';
       } else if (hist.error) {
         contentHtml = '<div class="callout danger">' + esc(hist.error) + "</div>";
       } else if (hist.length === 0) {
@@ -925,11 +914,11 @@ export const UI_CLIENT_SCRIPT = `
           '<div class="history-list">' +
           hist.map((h) => (
             '<div class="history-item">' +
-              '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
-                verdictPill(h.verdict, h.verified_claims + "/" + h.total_claims) +
+              '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
+                verdictBadge(h.verdict, h.verified_claims + "/" + h.total_claims) +
                 '<span class="mono muted">sha ' + esc((h.note_sha256 || "").slice(0, 8)) + "</span>" +
               "</div>" +
-              '<div class="muted mono">' +
+              '<div class="margin-note">' +
                 esc(new Date(h.checked_at).toLocaleString()) + " · " + h.duration_ms + "ms" +
               "</div>" +
             "</div>"
@@ -939,35 +928,34 @@ export const UI_CLIENT_SCRIPT = `
     } else if (pane.tab === "proof") {
       contentHtml =
         '<div class="section-heading">' +
-          '<span>Proof Outliner (' + claims.length + " top-level claims)</span>" +
-          '<span style="display:flex;gap:4px">' +
-            '<button class="btn-outline" data-expand-all="' + pane.id + '" style="padding:2px 7px;font-size:11px">Expand all</button>' +
-            '<button class="btn-outline" data-collapse-all="' + pane.id + '" style="padding:2px 7px;font-size:11px">Collapse</button>' +
+          '<span>Proof outliner (' + claims.length + ")</span>" +
+          '<span style="display:flex;gap:6px">' +
+            '<button class="btn-subtle" data-expand-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Expand all</button>' +
+            '<button class="btn-subtle" data-collapse-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Collapse</button>' +
           "</span>" +
         "</div>" +
         (claims.length === 0
           ? '<div class="muted">No checked claims in this note.</div>'
           : '<div class="outliner">' + claims.map((c) => renderClaimNode(c, paneIndex, 0)).join("") + "</div>") +
         (assumptions.length > 0
-          ? '<div class="callout warn" style="margin-top:16px">' +
-              '<div class="callout-title">Explicit Assumptions (' + assumptions.length + ")</div>" +
-              '<ul style="margin:0;padding-left:18px">' +
-              assumptions.map((a) => '<li style="margin:4px 0">' + esc(a) + "</li>").join("") +
+          ? '<div class="callout assumptions" style="margin-top:20px">' +
+              '<div class="callout-title">Explicit assumptions (' + assumptions.length + ")</div>" +
+              '<ul class="assumption-list">' +
+              assumptions.map((a) => "<li><mark>" + esc(a) + "</mark></li>").join("") +
               "</ul>" +
             "</div>"
           : "");
     } else {
-      // Wiki default tab
       const parts = [];
       if (isMd && detail.source) {
         parts.push('<div class="prose">' + renderMarkdown(detail.source) + "</div>");
       }
       if (assumptions.length > 0) {
         parts.push(
-          '<div class="callout warn">' +
-            '<div class="callout-title">Explicit Assumptions (' + assumptions.length + ")</div>" +
-            '<ul style="margin:0;padding-left:18px">' +
-            assumptions.map((a) => '<li style="margin:4px 0">' + esc(a) + "</li>").join("") +
+          '<div class="callout assumptions">' +
+            '<div class="callout-title">Explicit assumptions (' + assumptions.length + ")</div>" +
+            '<ul class="assumption-list">' +
+            assumptions.map((a) => "<li><mark>" + esc(a) + "</mark></li>").join("") +
             "</ul>" +
           "</div>"
         );
@@ -975,48 +963,45 @@ export const UI_CLIENT_SCRIPT = `
       if (claims.length > 0) {
         parts.push(
           '<div class="section-heading">' +
-            '<span>Verified Claims &amp; Proofs (' + claims.length + ")</span>" +
-            '<span style="display:flex;gap:4px">' +
-              '<button class="btn-outline" data-expand-all="' + pane.id + '" style="padding:2px 7px;font-size:11px">Expand all</button>' +
-              '<button class="btn-outline" data-collapse-all="' + pane.id + '" style="padding:2px 7px;font-size:11px">Collapse</button>' +
+            '<span>Verified claims &amp; proofs (' + claims.length + ")</span>" +
+            '<span style="display:flex;gap:6px">' +
+              '<button class="btn-subtle" data-expand-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Expand all</button>' +
+              '<button class="btn-subtle" data-collapse-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Collapse</button>' +
             "</span>" +
           "</div>" +
           '<div class="outliner">' + claims.map((c) => renderClaimNode(c, paneIndex, 0)).join("") + "</div>"
         );
       }
 
-      // Roam-style Linked References Footer
       const related = findRelatedNotes(pane.key, edges);
       const witnessMetaMap = new Map(state.witnesses.map((w) => [w.uri, w]));
       parts.push(
-        '<div class="backlinks-box">' +
-          '<div class="section-heading" style="margin-top:0"><span>Cited Witnesses (' + edges.length + ")</span></div>" +
-          (edges.length === 0
-            ? '<div class="muted" style="font-size:13px">No external witnesses cited.</div>'
-            : edges.map((uri) => {
-                const wm = witnessMetaMap.get(uri);
-                return (
-                  '<div class="ref-card">' +
-                    '<div class="ref-card-head">' +
-                      '<button class="wiki-chip witness-chip" data-open-kind="witness" data-open-key="' + esc(uri) +
-                      '" data-from-pane="' + paneIndex + '" title="' + esc(uri) + '">◈ ' + esc(uri) + "</button>" +
-                      (wm ? '<span class="muted mono">' + esc(fmtBytes(wm.byte_length)) + "</span>" : '<span class="pill unk">unfetched</span>') +
-                    "</div>" +
-                    (wm ? '<div class="muted mono">' + esc(wm.content_type) + " · checked " + esc(relTime(wm.checked_at)) + "</div>" : "") +
-                  "</div>"
-                );
-              }).join("")) +
-          (related.length > 0
-            ? '<div class="section-heading"><span>Related Notes (Shared Witnesses)</span></div>' +
-              '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
-              related.map((rn) => (
-                '<button class="wiki-chip" data-open-kind="note" data-open-key="' + esc(rn.path) +
-                '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(rn.verdict) + '"></span> ' +
-                esc(rn.path) + "</button>"
-              )).join("") +
-              "</div>"
-            : "") +
-        "</div>"
+        WAVY_DIVIDER +
+        '<div class="section-heading" style="margin-top:0"><span>Cited witnesses (' + edges.length + ')</span><span class="margin-note">Opens beside this sheet →</span></div>' +
+        (edges.length === 0
+          ? '<div class="muted" style="font-size:14px">No external witnesses cited.</div>'
+          : edges.map((uri) => {
+              const wm = witnessMetaMap.get(uri);
+              return (
+                '<div class="ref-row">' +
+                  '<div class="ref-row-head">' +
+                    '<button class="wiki-link witness-link" data-open-kind="witness" data-open-key="' + esc(uri) +
+                    '" data-from-pane="' + paneIndex + '" title="' + esc(uri) + '">' + esc(uri) + "</button>" +
+                    (wm ? '<span class="margin-note">' + esc(fmtBytes(wm.byte_length)) + " · " + esc(relTime(wm.checked_at)) + "</span>" : '<span class="badge unk">unfetched</span>') +
+                  "</div>" +
+                "</div>"
+              );
+            }).join("")) +
+        (related.length > 0
+          ? '<div class="section-heading"><span>Related notes</span><span class="margin-note">sharing witnesses</span></div>' +
+            '<div style="display:flex;flex-wrap:wrap;gap:10px 18px">' +
+            related.map((rn) => (
+              '<button class="wiki-link" data-open-kind="note" data-open-key="' + esc(rn.path) +
+              '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(rn.verdict) + '"></span>' +
+              esc(rn.path) + "</button>"
+            )).join("") +
+            "</div>"
+          : "")
       );
 
       contentHtml = parts.join("");
@@ -1029,7 +1014,7 @@ export const UI_CLIENT_SCRIPT = `
 
   function renderWitnessBody(pane, paneIndex) {
     if (pane.loading) {
-      return '<div class="skeleton"><span class="spinner"></span><span>Loading witness &amp; backlinks…</span></div>';
+      return '<div class="skeleton"><span class="spinner"></span><span>Loading witness and linked references…</span></div>';
     }
     if (pane.error) {
       return '<div class="callout danger"><div class="callout-title">Error</div><div>' + esc(pane.error) + "</div></div>";
@@ -1047,71 +1032,72 @@ export const UI_CLIENT_SCRIPT = `
 
     const headerHtml =
       '<div class="doc-header">' +
-        '<h1 class="doc-title" style="font-size:21px">' + esc(basename(pane.key) || pane.key) + "</h1>" +
+        '<h1 class="doc-title" style="font-size:25px">' + esc(basename(pane.key) || pane.key) + "</h1>" +
         '<div class="doc-meta">' +
           '<span class="mono" style="word-break:break-all">' + esc(pane.key) + "</span>" +
-          (isUrl ? '<a href="' + esc(safeHref(pane.key)) + '" target="_blank" rel="noopener noreferrer" class="pill accent">Open source ↗</a>' : "") +
+          (isUrl ? '<a href="' + esc(safeHref(pane.key)) + '" target="_blank" rel="noopener noreferrer">Open origin ↗</a>' : "") +
         "</div>" +
-        '<div class="doc-meta" style="margin-top:6px">' +
-          (w.contentType ? '<span class="pill mono">' + esc(w.contentType) + "</span>" : "") +
+        '<div class="doc-meta" style="margin-top:8px">' +
+          (w.contentType ? '<span class="mono">' + esc(w.contentType) + "</span>" : "") +
           (w.byteLength ? '<span class="mono">' + esc(fmtBytes(w.byteLength)) + "</span>" : "") +
           (w.sha256 ? '<span class="mono">sha ' + esc(w.sha256.slice(0, 8)) + "</span>" : "") +
-          (w.meta?.checked_at ? '<span>checked ' + esc(relTime(w.meta.checked_at)) + (isUrl ? " (5m TTL)" : "") + "</span>" : "") +
+          (w.meta?.checked_at ? '<span class="margin-note">checked ' + esc(relTime(w.meta.checked_at)) + (isUrl ? " · 5m TTL" : "") + "</span>" : "") +
         "</div>" +
         '<div class="seg-tabs">' +
-          '<button class="seg-tab' + (pane.tab === "split" ? " active" : "") + '" data-pane-tab="split" data-pane-id="' + pane.id + '">Backlinks &amp; Source</button>' +
-          '<button class="seg-tab' + (pane.tab === "source" ? " active" : "") + '" data-pane-tab="source" data-pane-id="' + pane.id + '">Source Only</button>' +
+          '<button class="seg-tab' + (pane.tab === "split" ? " active" : "") + '" data-pane-tab="split" data-pane-id="' + pane.id + '">Backlinks &amp; source</button>' +
+          '<button class="seg-tab' + (pane.tab === "source" ? " active" : "") + '" data-pane-tab="source" data-pane-id="' + pane.id + '">Source only</button>' +
           '<button class="seg-tab' + (pane.tab === "claims" ? " active" : "") + '" data-pane-tab="claims" data-pane-id="' + pane.id + '">Claims (' + claims.length + ")</button>" +
         "</div>" +
       "</div>";
 
     const backlinksHtml =
-      '<div class="section-heading" style="margin-top:0"><span>Linked References (' + citingNotes.length + " notes · " + claims.length + " verified claims)</span></div>" +
+      '<div class="section-heading" style="margin-top:0"><span>Linked references</span><span class="margin-note">' + citingNotes.length + " notes · " + claims.length + " verified claims</span></div>" +
       (citingNotes.length > 0
-        ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">' +
+        ? '<div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-bottom:14px">' +
           citingNotes.map((n) => (
-            '<button class="wiki-chip" data-open-kind="note" data-open-key="' + esc(n.path) +
-            '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(n.verdict) + '"></span> ' +
+            '<button class="wiki-link" data-open-kind="note" data-open-key="' + esc(n.path) +
+            '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(n.verdict) + '"></span>' +
             esc(n.path) + "</button>"
           )).join("") +
           "</div>"
-        : '<div class="muted" style="margin-bottom:10px;font-size:13px">No notes currently cite this witness.</div>') +
+        : '<div class="muted" style="margin-bottom:12px;font-size:14px">No notes currently cite this witness.</div>') +
       (drifted.length > 0
         ? '<div class="callout danger"><div class="callout-title">Drifted citing notes (' + drifted.length + ")</div>" +
           drifted.map((d) => (
-            '<div style="margin:4px 0"><button class="wiki-chip" data-open-kind="note" data-open-key="' + esc(d.path) +
-            '" data-from-pane="' + paneIndex + '">▤ ' + esc(d.path) + "</button> " + verdictPill(d.verdict) + "</div>"
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0"><button class="wiki-link" data-open-kind="note" data-open-key="' + esc(d.path) +
+            '" data-from-pane="' + paneIndex + '">' + esc(d.path) + "</button>" + verdictBadge(d.verdict) + "</div>"
           )).join("") + "</div>"
         : "") +
       claims.map((cl) => (
-        '<div class="ref-card">' +
-          '<div style="display:flex;align-items:flex-start;gap:8px">' +
+        '<div class="ref-row">' +
+          '<div style="display:flex;align-items:flex-start;gap:10px">' +
             '<span class="claim-status-icon ok" style="margin-top:2px">✓</span>' +
             '<div style="flex:1;min-width:0">' +
               '<div class="claim-text">' + esc(cl.text) + "</div>" +
               '<div class="claim-meta">' +
-                '<button class="wiki-chip" data-open-kind="note" data-open-key="' + esc(cl.note_path) +
-                '" data-from-pane="' + paneIndex + '">▤ ' + esc(cl.note_path) + "</button>" +
-                (cl.oracle ? '<span class="conf-chip">' + Math.round(Number(cl.oracle.confidence) * 100) + "%</span>" : "") +
+                '<button class="wiki-link" data-open-kind="note" data-open-key="' + esc(cl.note_path) +
+                '" data-from-pane="' + paneIndex + '">' + esc(cl.note_path) + "</button>" +
+                (cl.oracle ? '<span class="conf-note">' + Math.round(Number(cl.oracle.confidence) * 100) + "% conf</span>" : "") +
               "</div>" +
             "</div>" +
           "</div>" +
         "</div>"
       )).join("") +
       (assumptions.length > 0
-        ? '<div class="callout warn"><div class="callout-title">Assumptions (' + assumptions.length + ")</div>" +
-          assumptions.map((a) => '<div style="margin:4px 0;font-size:13px">' + esc(a.text) + ' <span class="muted mono">(' + esc(a.note_path) + ")</span></div>").join("") +
-          "</div>"
+        ? '<div class="callout assumptions"><div class="callout-title">Assumptions (' + assumptions.length + ")</div>" +
+          '<ul class="assumption-list">' +
+          assumptions.map((a) => '<li><mark>' + esc(a.text) + '</mark> <span class="margin-note">(' + esc(a.note_path) + ")</span></li>").join("") +
+          "</ul></div>"
         : "");
 
     let sourceHtml = "";
     if (w.blobMissing) {
-      sourceHtml = '<div class="callout warn"><div class="callout-title">Witness blob not stored in R2</div><div>' + esc(w.blobError || "Not ingested yet.") + "</div></div>";
+      sourceHtml = '<div class="callout"><div class="callout-title">Witness blob not stored in R2</div><div>' + esc(w.blobError || "Not ingested yet.") + "</div></div>";
     } else if (w.imageUrl) {
       sourceHtml = '<div class="image-stage"><img src="' + esc(w.imageUrl) + '" alt="' + esc(pane.key) + '" /></div>';
     } else if (w.textPreview !== null) {
       sourceHtml =
-        (w.truncated ? '<div class="callout warn">Showing first 200 KB of ' + esc(fmtBytes(w.byteLength)) + ".</div>" : "") +
+        (w.truncated ? '<div class="callout">Showing first 200 KB of ' + esc(fmtBytes(w.byteLength)) + ".</div>" : "") +
         renderCodeBlock(w.textPreview, { label: basename(pane.key) || "witness" });
     } else {
       sourceHtml = '<div class="callout">Binary witness (' + esc(w.contentType) + ", " + esc(fmtBytes(w.byteLength)) + ").</div>";
@@ -1119,13 +1105,13 @@ export const UI_CLIENT_SCRIPT = `
 
     if (pane.tab === "claims") return headerHtml + backlinksHtml;
     if (pane.tab === "source") return headerHtml + sourceHtml;
-    return headerHtml + backlinksHtml + '<div class="section-heading"><span>Live Witness Content</span></div>' + sourceHtml;
+    return headerHtml + backlinksHtml + WAVY_DIVIDER + '<div class="section-heading" style="margin-top:0"><span>Live witness content</span></div>' + sourceHtml;
   }
 
   /* ── Render Single Pane Shell ───────────────────────────────────────── */
 
   function paneTitle(pane) {
-    if (pane.kind === "overview") return "Overview";
+    if (pane.kind === "overview") return state.space;
     if (pane.kind === "note") return basename(pane.key);
     return basename(pane.key) || shortUri(pane.key);
   }
@@ -1136,7 +1122,7 @@ export const UI_CLIENT_SCRIPT = `
       pane.kind === "note" ? renderNoteBody(pane, index) :
       renderWitnessBody(pane, index);
 
-    const kindLabel = pane.kind === "overview" ? "SPACE" : pane.kind === "note" ? "NOTE" : "WITNESS";
+    const kindLabel = pane.kind === "overview" ? "space" : pane.kind === "note" ? "note" : "witness";
     const crumb = pane.kind === "overview" ? state.space : pane.key;
 
     return (
@@ -1149,7 +1135,7 @@ export const UI_CLIENT_SCRIPT = `
           '<div class="pane-head-actions">' +
             (pane.kind !== "overview" ? '<button class="icon-btn" data-refresh-pane="' + pane.id + '" title="Refresh live">↻</button>' : "") +
             '<button class="icon-btn" data-copy-pane-link="' + pane.id + '" title="Copy link to trail">⎘</button>' +
-            (state.panes.length > 1 ? '<button class="icon-btn" data-close-pane="' + pane.id + '" title="Close pane">×</button>' : "") +
+            (state.panes.length > 1 ? '<button class="icon-btn" data-close-pane="' + pane.id + '" title="Close sheet">×</button>' : "") +
           "</div>" +
         "</div>" +
         '<div class="pane-body">' + bodyHtml + "</div>" +
@@ -1182,8 +1168,8 @@ export const UI_CLIENT_SCRIPT = `
     if (state.authLocked) {
       lineup.innerHTML =
         '<div class="center-card">' +
-          '<h2>⊩ Unlock tether</h2>' +
-          '<p>This tether instance requires a bearer <code>AUTH_TOKEN</code>. It is stored only in this browser tab\\'s <code>sessionStorage</code>.</p>' +
+          '<h2>Unlock ⊩ tether</h2>' +
+          '<p>This space requires a bearer <code>AUTH_TOKEN</code>. It stays only in this tab\\'s <code>sessionStorage</code>.</p>' +
           '<form class="auth-form" id="auth-gate-form">' +
             '<input id="auth-gate-input" type="password" placeholder="Bearer AUTH_TOKEN" value="' + esc(state.token) + '" autofocus />' +
             '<button type="submit" class="btn-primary">Unlock</button>' +
@@ -1306,7 +1292,7 @@ export const UI_CLIENT_SCRIPT = `
     }
   }
 
-  /* ── Render Sidebar (Notion Page Tree + Witnesses) ──────────────────── */
+  /* ── Render Sidebar (Page Tree + Witnesses) ─────────────────────────── */
 
   function buildNoteTree(notes) {
     const root = { dirs: new Map(), files: [] };
@@ -1342,7 +1328,7 @@ export const UI_CLIENT_SCRIPT = `
           '<span class="dot ' + verdictClass(n.verdict) + '" title="' + esc(n.verdict || "unchecked") + '"></span>' +
           '<span class="nav-label" title="' + esc(n.path) + '">' + esc(name) + "</span>" +
           '<span class="nav-meta">' + (n.claim_count ?? 0) + "</span>" +
-          '<button class="nav-split-btn" data-side-split="note" data-side-key="' + esc(n.path) + '" title="Open side-by-side">+</button>' +
+          '<button class="nav-split-btn" data-side-split="note" data-side-key="' + esc(n.path) + '" title="Stack beside">+</button>' +
         "</div>";
     }
     return html;
@@ -1362,31 +1348,31 @@ export const UI_CLIENT_SCRIPT = `
     navEl.innerHTML =
       '<div class="nav-section">' +
         '<div class="nav-item' + (overviewOpen ? " active" : "") + '" data-side-kind="overview" data-side-key="" role="button" tabindex="0">' +
-          '<span>⌂</span><span class="nav-label">Space Overview</span>' +
-          (driftedCount > 0 ? '<span class="pill bad" style="padding:0 6px;font-size:10.5px">' + driftedCount + "</span>" : "") +
+          '<span>⌂</span><span class="nav-label">Space overview</span>' +
+          (driftedCount > 0 ? '<span class="badge bad" style="padding:2px 8px;font-size:11px">' + driftedCount + "</span>" : "") +
         "</div>" +
       "</div>" +
       '<div class="nav-section">' +
-        '<div class="nav-section-head"><span>Pages (' + state.notes.length + ")</span></div>" +
+        '<div class="nav-section-head"><span>Pages</span><span class="nav-section-count">' + state.notes.length + "</span></div>" +
         (state.notes.length === 0
-          ? '<div class="muted" style="padding:4px 10px;font-size:12.5px">No notes yet</div>'
+          ? '<div class="margin-note" style="padding:4px 10px">No notes yet</div>'
           : renderSidebarTree(buildNoteTree(state.notes))) +
       "</div>" +
       '<div class="nav-section">' +
-        '<div class="nav-section-head"><span>Witnesses (' + state.witnesses.length + ")</span></div>" +
+        '<div class="nav-section-head"><span>Witnesses</span><span class="nav-section-count">' + state.witnesses.length + "</span></div>" +
         (state.witnesses.length > 5
           ? '<input class="witness-filter-input" id="witness-filter" placeholder="Filter witnesses…" value="' + esc(state.witnessFilter) + '" />'
           : "") +
         (visibleWitnesses.length === 0
-          ? '<div class="muted" style="padding:4px 10px;font-size:12.5px">No witnesses</div>'
+          ? '<div class="margin-note" style="padding:4px 10px">No witnesses</div>'
           : visibleWitnesses.map((w) => {
               const active = openWitnessKeys.has(w.uri);
-              const icon = w.content_type?.startsWith("image/") ? "▣" : w.uri.startsWith("https://") ? "🌐" : "◈";
+              const icon = w.content_type?.startsWith("image/") ? "▣" : w.uri.startsWith("https://") ? "↗" : "◈";
               return (
                 '<div class="nav-item' + (active ? " active" : "") + '" data-side-kind="witness" data-side-key="' + esc(w.uri) + '" role="button" tabindex="0">' +
-                  '<span style="font-size:11px;opacity:0.75">' + icon + "</span>" +
+                  '<span style="font-size:11.5px;opacity:0.7">' + icon + "</span>" +
                   '<span class="nav-label mono" style="font-size:12px" title="' + esc(w.uri) + '">' + esc(shortUri(w.uri)) + "</span>" +
-                  '<button class="nav-split-btn" data-side-split="witness" data-side-key="' + esc(w.uri) + '" title="Open side-by-side">+</button>' +
+                  '<button class="nav-split-btn" data-side-split="witness" data-side-key="' + esc(w.uri) + '" title="Stack beside">+</button>' +
                 "</div>"
               );
             }).join("")) +
@@ -1433,7 +1419,7 @@ export const UI_CLIENT_SCRIPT = `
     const authBtn = $("btn-auth");
     if (authBtn) {
       authBtn.classList.toggle("hidden", !state.authEnabled && !state.token);
-      authBtn.textContent = state.token ? "🔓 Auth" : "🔒 Unlock";
+      authBtn.textContent = state.token ? "Auth set" : "Unlock";
     }
   }
 
@@ -1442,13 +1428,12 @@ export const UI_CLIENT_SCRIPT = `
   function renderTrail() {
     const trail = $("trail-list");
     trail.innerHTML = state.panes.map((p, idx) => {
-      const sep = idx > 0 ? '<span class="trail-sep">›</span>' : "";
+      const sep = idx > 0 ? '<span class="trail-sep">/</span>' : "";
       const focused = p.id === state.focusedPaneId;
-      const icon = p.kind === "overview" ? "⌂" : p.kind === "note" ? "▤" : "◈";
       return (
         sep +
-        '<button class="trail-chip' + (focused ? " focused" : "") + '" data-focus-pane="' + p.id + '" title="' + esc(p.key || "Overview") + '">' +
-          '<span>' + icon + " " + esc(paneTitle(p)) + "</span>" +
+        '<button class="trail-link' + (focused ? " focused" : "") + '" data-focus-pane="' + p.id + '" title="' + esc(p.key || "Overview") + '">' +
+          "<span>" + esc(paneTitle(p)) + "</span>" +
         "</button>"
       );
     }).join("");
@@ -1464,8 +1449,8 @@ export const UI_CLIENT_SCRIPT = `
 
     const modeBtn = $("btn-layout");
     if (modeBtn) {
-      modeBtn.textContent = state.singleMode ? "◫ Stack" : "▭ Focus";
-      modeBtn.title = state.singleMode ? "Switch to Federated Wiki multi-pane lineup" : "Switch to single-pane focus mode";
+      modeBtn.textContent = state.singleMode ? "Stack view" : "Focus view";
+      modeBtn.title = state.singleMode ? "Switch to multi-sheet Federated Wiki lineup" : "Switch to single-sheet focus view";
     }
     const closeOthersBtn = $("btn-close-others");
     if (closeOthersBtn) {
@@ -1519,10 +1504,10 @@ export const UI_CLIENT_SCRIPT = `
         badge: basename(cl.note_path),
         icon: "✓",
       }));
-    if (claimItems.length) groups.push({ label: "Verified Claims", items: claimItems });
+    if (claimItems.length) groups.push({ label: "Verified claims", items: claimItems });
 
     const actions = [
-      { kind: "action", key: "overview", title: "Go to Space Overview", badge: state.space, icon: "⌂" },
+      { kind: "action", key: "overview", title: "Go to space overview", badge: state.space, icon: "⌂" },
       { kind: "action", key: "reload", title: "Reload space data", badge: "↻", icon: "↻" },
       { kind: "action", key: "theme", title: "Cycle theme (Auto / Light / Dark)", badge: "◐", icon: "◐" },
     ].filter((a) => !q || a.title.toLowerCase().includes(q));
@@ -1566,7 +1551,7 @@ export const UI_CLIENT_SCRIPT = `
 
     const el = $("cmd-results");
     if (flat.length === 0) {
-      el.innerHTML = '<div class="muted" style="padding:18px;text-align:center">No matches for "' + esc(state.cmdQuery) + '"</div>';
+      el.innerHTML = '<div class="margin-note" style="padding:18px;text-align:center">No matches for "' + esc(state.cmdQuery) + '"</div>';
       return;
     }
 
@@ -1578,7 +1563,7 @@ export const UI_CLIENT_SCRIPT = `
         return (
           '<button class="cmd-item' + (idx === state.cmdIndex ? " selected" : "") + '" data-cmd-idx="' + idx + '">' +
             '<span class="cmd-item-main"><span>' + it.icon + '</span><span class="cmd-item-title">' + esc(it.title) + "</span></span>" +
-            '<span class="muted mono" style="font-size:11px">' + esc(it.badge || "") + "</span>" +
+            '<span class="margin-note">' + esc(it.badge || "") + "</span>" +
           "</button>"
         );
       }).join("")
