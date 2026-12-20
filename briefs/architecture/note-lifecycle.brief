@@ -101,7 +101,7 @@
 ;; ── 5. Lazy Revalidation & Single-Flight Coalescing ──────────────────────────
 
 (detail
-  (claim "GET /about and GET /notes/:id always call ensureFresh on their target notes before returning"
+  (claim "GET /about calls ensureFresh on matching notes and GET /notes/:id calls ensureFresh when the note exists before returning"
     (witness "../../src/domain-do.ts"))
   (claim "GET /notes and GET /status call ensureFresh on target or dirty notes unless the query parameter repair=false is supplied"
     (witness "../../src/domain-do.ts"))
@@ -122,7 +122,7 @@
 
   (claim "Lazy revalidation repairs dirty notes on read through generation-aware single-flight coalescing so concurrent readers share one repair pass and concurrent writes mid-repair never lose their dirty mark"
     (and
-      "GET /about and GET /notes/:id always call ensureFresh on their target notes before returning"
+      "GET /about calls ensureFresh on matching notes and GET /notes/:id calls ensureFresh when the note exists before returning"
       "GET /notes and GET /status call ensureFresh on target or dirty notes unless the query parameter repair=false is supplied"
       "ensureFresh queries dirty notes and coalesces concurrent readers matching the same note id and dirty_gen onto an existing promise in inflightRepairs, starting repairDirtyBatch only for un-claimed dirty notes"
       "ensureFresh registers each batch promise in inflightRepairs synchronously before awaiting and cleans up entries in a finally callback only when the entry still points to that promise"

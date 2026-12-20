@@ -35,12 +35,20 @@ function witnessPrefixOf(uri: string): string {
   return idx > 0 ? uri.slice(0, idx) : "";
 }
 
-function assertContentAddressedKey(r2Key: string, sha256: string): void {
+function assertContentAddressedKey(
+  r2Key: string,
+  sha256: string,
+  expectedSpaceHash?: string | null,
+): void {
   if (!/^[0-9a-f]{64}$/.test(sha256)) {
     throw new Error("`content_sha256` must be a 64-character lowercase hex SHA-256 digest");
   }
-  if (r2Key !== `sha256/${sha256}`) {
-    throw new Error("`r2_key` must match `sha256/<content_sha256>`");
+  const m = r2Key.match(/^spaces\/([0-9a-f]{64})\/sha256\/([0-9a-f]{64})$/);
+  if (!m || m[2] !== sha256) {
+    throw new Error("`r2_key` must match `spaces/<space_sha256>/sha256/<content_sha256>`");
+  }
+  if (expectedSpaceHash && m[1] !== expectedSpaceHash) {
+    throw new Error("`r2_key` space prefix does not match target domain space");
   }
 }
 
@@ -725,7 +733,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
         { status: 400 },
       );
     }
-    assertContentAddressedKey(body.r2_key, body.content_sha256);
+    assertContentAddressedKey(
+      body.r2_key,
+      body.content_sha256,
+      request.headers.get("x-tether-space-hash"),
+    );
 
     const preConflict = this.checkCas(body.id, body.expected_sha256);
     if (preConflict) return preConflict;
@@ -832,7 +844,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
         { status: 400 },
       );
     }
-    assertContentAddressedKey(body.r2_key, body.content_sha256);
+    assertContentAddressedKey(
+      body.r2_key,
+      body.content_sha256,
+      request.headers.get("x-tether-space-hash"),
+    );
 
     // Fast-fail on CAS mismatch before burning Workers AI tokens.
     const preConflict = this.checkCas(body.id, body.expected_sha256);
@@ -1566,7 +1582,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
         { status: 400 },
       );
     }
-    assertContentAddressedKey(body.r2_key, body.content_sha256);
+    assertContentAddressedKey(
+      body.r2_key,
+      body.content_sha256,
+      request.headers.get("x-tether-space-hash"),
+    );
 
     const head = await this.env.BLOBS.head(body.r2_key);
     if (!head) {

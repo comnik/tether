@@ -317,17 +317,21 @@ async function callTool(
       typeof args.is_markdown === "boolean" ? args.is_markdown : notePath.endsWith(".md");
     const citedUrls = extractCitedUrls(source);
     if (citedUrls.length > 0) {
-      await ensureUrlWitnesses(citedUrls, env, stub);
+      await ensureUrlWitnesses(space, citedUrls, env, stub);
     }
     const stored = await putContentAddressedBlob(
       env.BLOBS,
+      space,
       new TextEncoder().encode(source),
       isMarkdown ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8",
     );
     const resp = await stub.fetch(
       new Request("https://tether.internal/notes/publish", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          "x-tether-space-hash": stored.space_hash,
+        },
         body: JSON.stringify({
           id,
           path: notePath,
@@ -350,7 +354,7 @@ async function callTool(
   if (name === "about") {
     const uri = typeof args.uri === "string" && args.uri ? args.uri : undefined;
     const prefix = typeof args.prefix === "string" && args.prefix ? args.prefix : undefined;
-    await ensureFreshUrlWitnesses(env, stub, {
+    await ensureFreshUrlWitnesses(space, env, stub, {
       witness_uri: uri,
       witness_prefix: prefix,
     });
@@ -377,13 +381,17 @@ async function callTool(
       typeof args.content_type === "string" ? args.content_type : "text/plain; charset=utf-8";
     const stored = await putContentAddressedBlob(
       env.BLOBS,
+      space,
       new TextEncoder().encode(content),
       mime,
     );
     const resp = await stub.fetch(
       new Request("https://tether.internal/witnesses/commit", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          "x-tether-space-hash": stored.space_hash,
+        },
         body: JSON.stringify({
           uri,
           r2_key: stored.r2_key,
@@ -404,7 +412,7 @@ async function callTool(
   if (name === "list_notes") {
     const uri = typeof args.uri === "string" && args.uri ? args.uri : undefined;
     const prefix = typeof args.prefix === "string" && args.prefix ? args.prefix : undefined;
-    await ensureFreshUrlWitnesses(env, stub, {
+    await ensureFreshUrlWitnesses(space, env, stub, {
       witness_uri: uri,
       witness_prefix: prefix,
     });
@@ -426,7 +434,7 @@ async function callTool(
         content: [{ type: "text", text: JSON.stringify({ error: "`id` is required" }) }],
       };
     }
-    await ensureFreshUrlWitnesses(env, stub, { note_id: id });
+    await ensureFreshUrlWitnesses(space, env, stub, { note_id: id });
     const includes: string[] = [];
     if (args.include_source !== false) includes.push("source");
     if (args.include_report === true) includes.push("report");

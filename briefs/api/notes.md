@@ -45,7 +45,7 @@
 
 ## Behavior & invariants
 
-- **No upload bytes through the DO:** The stateless Worker hashes `source` and writes `sha256/<digest>` to R2 (skipping `put` when `head` hits); `GroundedDomainDO` never calls `BLOBS.put` and rejects any commit whose `r2_key` does not match `sha256/<64-hex-sha256>` or whose blob does not exist in R2.
+- **No upload bytes through the DO:** The stateless Worker hashes `space` and `source` and writes `spaces/<space_sha256>/sha256/<content_sha256>` to R2 (skipping `put` when `head` hits); `GroundedDomainDO` never calls `BLOBS.put` and rejects any commit whose `r2_key` does not match the space's prefix or `content_sha256` or whose blob does not exist in R2.
 - **Namespace-aware inspection on commit:** `POST /notes/commit` reads the brief from `BLOBS.get(r2_key)`, loads all other stored namespaced briefs (`excludeId`) for `:require` linking, runs `inspectBrief` via WASM, upserts `notes`, and atomically replaces the note's rows in `edges`.
 - **Markdown extraction:** When `is_markdown` is omitted, it defaults to `path.endsWith(".md")`; `inspect_brief` extracts fenced `brief` blocks when `is_markdown` is true.
 - **Bi-directional indexing:** Each cited witness URI inserts `(note_id, witness_uri, witness_prefix)` into `edges`, where `witness_prefix` is the substring before the last `/` (or `""`).
@@ -55,7 +55,7 @@
 (claim "GroundedDomainDO never calls BLOBS.put"
   (witness "../../src/domain-do.ts"))
 
-(claim "POST /notes/commit validates that r2_key matches sha256/<content_sha256>, enforces CAS via checkCas, and returns HTTP 404 if the blob is missing from BLOBS"
+(claim "POST /notes/commit validates that r2_key matches spaces/<space_sha256>/sha256/<content_sha256>, enforces CAS via checkCas, and returns HTTP 404 if the blob is missing from BLOBS"
   (witness "../../src/domain-do.ts"))
 
 (claim "POST /notes/commit loads other stored namespaces, runs inspectBrief on the brief text from BLOBS.get, upserts notes, and replaces the note's rows in edges"

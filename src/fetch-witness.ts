@@ -139,6 +139,7 @@ async function touchWitness(
  * content-addressed in R2 (`BLOBS`), and commit metadata to `GroundedDomainDO`.
  */
 export async function syncUrlWitness(
+  space: string,
   uri: string,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
@@ -251,12 +252,15 @@ export async function syncUrlWitness(
   const contentType = res.headers.get("content-type") ?? "text/plain; charset=utf-8";
   const etag = options?.overrideEtag ?? res.headers.get("etag");
   const lastModified = res.headers.get("last-modified");
-  const stored = await putContentAddressedBlob(env.BLOBS, bytes, contentType);
+  const stored = await putContentAddressedBlob(env.BLOBS, space, bytes, contentType);
 
   const commitResp = await stub.fetch(
     new Request("https://tether.internal/witnesses/commit", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        "x-tether-space-hash": stored.space_hash,
+      },
       body: JSON.stringify({
         uri,
         r2_key: stored.r2_key,
@@ -295,6 +299,7 @@ export async function syncUrlWitness(
  * cached in R2 + DO (revalidating expired entries automatically via 5-min TTL).
  */
 export async function ensureUrlWitnesses(
+  space: string,
   uris: string[],
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
@@ -302,9 +307,9 @@ export async function ensureUrlWitnesses(
   const unique = [...new Set(uris.filter(isFetchableUrl))];
   if (unique.length === 0) return [];
   // Revalidate any already-tracked expired URLs single-flight first.
-  await ensureFreshUrlWitnesses(env, stub, { uris: unique });
+  await ensureFreshUrlWitnesses(space, env, stub, { uris: unique });
   // Fetch any URLs that are not yet tracked in the space.
-  return Promise.all(unique.map((uri) => syncUrlWitness(uri, env, stub)));
+  return Promise.all(unique.map((uri) => syncUrlWitness(space, uri, env, stub)));
 }
 
 /**
@@ -314,6 +319,7 @@ export async function ensureUrlWitnesses(
  * while keeping all fetched bytes in the stateless Worker + R2.
  */
 export async function ensureFreshUrlWitnesses(
+  space: string,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
   scope?: {
@@ -350,7 +356,7 @@ export async function ensureFreshUrlWitnesses(
   const tasks: Array<Promise<UrlWitnessSyncOutcome | null>> = claimed.map(async (item) => {
     let settled = false;
     try {
-      const outcome = await syncUrlWitness(item.uri, env, stub, {
+      const outcome = await syncUrlWitness(space, item.uri, env, stub, {
         forceFetch: true,
         existingEtag: item.etag,
         existingLastModified: item.last_modified,

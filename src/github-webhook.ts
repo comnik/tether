@@ -83,6 +83,7 @@ function matchesRepoPath(witnessUri: string, repoFullName: string, relPath: stri
  *    lazy single-flight read-repair on the next read.
  */
 export async function handleGitHubWebhook(
+  space: string,
   request: Request,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
@@ -156,7 +157,7 @@ export async function handleGitHubWebhook(
     const matchedUris = trackedUris.filter((u) => matchesRepoPath(u, repoFullName, relPath));
     for (const uri of matchedUris) {
       const rawUrl = `https://raw.githubusercontent.com/${repoFullName}/${commitSha}/${relPath}`;
-      const outcome = await syncUrlWitness(uri, env, stub, {
+      const outcome = await syncUrlWitness(space, uri, env, stub, {
         forceFetch: true,
         overrideFetchUrl: rawUrl,
         overrideEtag: commitSha,

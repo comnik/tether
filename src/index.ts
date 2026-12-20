@@ -1,4 +1,4 @@
-import { putContentAddressedBlob } from "./blobs";
+import { putContentAddressedBlob, spaceHashHex } from "./blobs";
 import { GroundedDomainDO } from "./domain-do";
 import type { Env, WorkerExports } from "./env";
 import {
@@ -47,6 +47,7 @@ function checkBearerAuth(request: Request, env: Env): Response | null {
 }
 
 async function handleWorkerPutNote(
+  space: string,
   request: Request,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
@@ -66,6 +67,7 @@ async function handleWorkerPutNote(
   const bytes = new TextEncoder().encode(body.source);
   const stored = await putContentAddressedBlob(
     env.BLOBS,
+    space,
     bytes,
     isMarkdown ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8",
   );
@@ -75,7 +77,10 @@ async function handleWorkerPutNote(
   return stub.fetch(
     new Request(commitUrl.toString(), {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        "x-tether-space-hash": stored.space_hash,
+      },
       body: JSON.stringify({
         id: body.id,
         path: notePath,
@@ -90,6 +95,7 @@ async function handleWorkerPutNote(
 }
 
 async function handleWorkerPublishNote(
+  space: string,
   request: Request,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
@@ -112,12 +118,13 @@ async function handleWorkerPublishNote(
   // so URL witnesses work with zero prior put_witness calls and zero blob bytes in the DO.
   const citedUrls = extractCitedUrls(body.source);
   if (citedUrls.length > 0) {
-    await ensureUrlWitnesses(citedUrls, env, stub);
+    await ensureUrlWitnesses(space, citedUrls, env, stub);
   }
 
   const bytes = new TextEncoder().encode(body.source);
   const stored = await putContentAddressedBlob(
     env.BLOBS,
+    space,
     bytes,
     isMarkdown ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8",
   );
@@ -127,7 +134,10 @@ async function handleWorkerPublishNote(
   return stub.fetch(
     new Request(publishUrl.toString(), {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        "x-tether-space-hash": stored.space_hash,
+      },
       body: JSON.stringify({
         id: body.id,
         path: notePath,
@@ -143,6 +153,7 @@ async function handleWorkerPublishNote(
 }
 
 async function handleWorkerPutWitness(
+  space: string,
   request: Request,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
@@ -192,14 +203,17 @@ async function handleWorkerPutWitness(
     bytes = new Uint8Array(await request.arrayBuffer());
   }
 
-  const stored = await putContentAddressedBlob(env.BLOBS, bytes, mime);
+  const stored = await putContentAddressedBlob(env.BLOBS, space, bytes, mime);
 
   const commitUrl = new URL(request.url);
   commitUrl.pathname = "/witnesses/commit";
   return stub.fetch(
     new Request(commitUrl.toString(), {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        "x-tether-space-hash": stored.space_hash,
+      },
       body: JSON.stringify({
         uri,
         r2_key: stored.r2_key,
@@ -294,7 +308,7 @@ export default {
       const space = decodeURIComponent(ghWebhookMatch[1]);
       const domainNs = getDomainNamespace(ctx);
       const stub = domainNs.get(domainNs.idFromName(space));
-      return await handleGitHubWebhook(request, env, stub);
+      return await handleGitHubWebhook(space, request, env, stub);
     }
 
     const authError = checkBearerAuth(request, env);
@@ -354,13 +368,13 @@ export default {
       const stub = domainNs.get(id);
 
       if (request.method === "PUT" && subpath === "/notes") {
-        return await handleWorkerPutNote(request, env, stub);
+        return await handleWorkerPutNote(space, request, env, stub);
       }
       if (request.method === "POST" && subpath === "/publish") {
-        return await handleWorkerPublishNote(request, env, stub);
+        return await handleWorkerPublishNote(space, request, env, stub);
       }
       if (request.method === "GET" && subpath === "/about") {
-        await ensureFreshUrlWitnesses(env, stub, {
+        await ensureFreshUrlWitnesses(space, env, stub, {
           witness_uri: url.searchParams.get("uri") ?? undefined,
           witness_prefix: url.searchParams.get("prefix") ?? undefined,
         });
@@ -369,20 +383,20 @@ export default {
         subpath === "/notes" &&
         url.searchParams.get("repair") !== "false"
       ) {
-        await ensureFreshUrlWitnesses(env, stub, {
+        await ensureFreshUrlWitnesses(space, env, stub, {
           witness_uri: url.searchParams.get("uri") ?? undefined,
           witness_prefix: url.searchParams.get("prefix") ?? undefined,
         });
       } else if (request.method === "GET") {
         const noteMatch = subpath.match(/^\/notes\/([^/]+)$/);
         if (noteMatch) {
-          await ensureFreshUrlWitnesses(env, stub, {
+          await ensureFreshUrlWitnesses(space, env, stub, {
             note_id: decodeURIComponent(noteMatch[1]),
           });
         }
       }
       if (request.method === "PUT" && subpath === "/witnesses") {
-        return await handleWorkerPutWitness(request, env, stub);
+        return await handleWorkerPutWitness(space, request, env, stub);
       }
       if (
         request.method === "GET" &&
@@ -394,7 +408,9 @@ export default {
 
       const forwardUrl = new URL(request.url);
       forwardUrl.pathname = subpath;
-      return stub.fetch(new Request(forwardUrl.toString(), request));
+      const forwardHeaders = new Headers(request.headers);
+      forwardHeaders.set("x-tether-space-hash", await spaceHashHex(space));
+      return stub.fetch(new Request(forwardUrl.toString(), new Request(request, { headers: forwardHeaders })));
     }
 
     return Response.json(

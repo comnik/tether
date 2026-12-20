@@ -2,7 +2,7 @@
 
 Tether exposes a Cloudflare Workers HTTP API backed by a per-space SQLite Durable Object (`GroundedDomainDO`), content-addressed R2 storage (`BLOBS`), an IO-free `autoground` WASM core, and Cloudflare Workers AI (`typesafe/jev-1.14.0` via AI Gateway).
 
-Ingestion follows **Tier 1** only in v1: the stateless edge Worker hashes and writes raw brief/witness payloads to R2 (`sha256/<digest>`) and forwards only metadata commits to `GroundedDomainDO`.
+Ingestion follows **Tier 1** only in v1: the stateless edge Worker hashes and writes raw brief/witness payloads to R2 under a per-space prefix (`spaces/<space_sha256>/sha256/<content_sha256>`) and forwards only metadata commits to `GroundedDomainDO`.
 
 ## Features
 

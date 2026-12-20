@@ -16,7 +16,7 @@
 (claim "POST /notes/publish enforces CAS via checkCas both before verification and before SQLite commit, returning HTTP 409 on conflict"
   (witness "../../src/domain-do.ts"))
 
-(claim "When report.verdict is not true in POST /notes/publish, it returns HTTP 422 with published false and structured failures without modifying notes, edges, or checks"
+(claim "When report.verdict is not true in handlePublishNote, it returns early with HTTP 422, published false, and failures from collectClaimFailures before executing the SQLite writes to notes, edges, and checks"
   (witness "../../src/domain-do.ts"))
 
 (claim "POST /notes/publish upserts notes, replaces edges, and inserts a row into checks when report.verdict is true"

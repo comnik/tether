@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-- **Content-addressed witness ingestion (`PUT /domains/:space/witnesses`):** Accepts UTF-8 text, base64-encoded binary (e.g. PNG/JPEG images), or raw binary bodies, stores them under `sha256/<digest>` in R2 via the stateless Worker, and commits metadata (`uri`, `r2_key`, `etag`, `content_sha256`, `byte_length`, `content_type`) to DO SQLite.
+- **Content-addressed witness ingestion (`PUT /domains/:space/witnesses`):** Accepts UTF-8 text, base64-encoded binary (e.g. PNG/JPEG images), or raw binary bodies, stores them under `spaces/<space_sha256>/sha256/<content_sha256>` in R2 via the stateless Worker, and commits metadata (`uri`, `r2_key`, `etag`, `content_sha256`, `byte_length`, `content_type`) to DO SQLite.
 - **Witness lookup & streaming (`GET /domains/:space/witnesses`):** Lists tracked witnesses (optionally filtered by `?prefix=`) or fetches a single witness by `?uri=<exact>` along with citing notes; `?include=blob` streams raw bytes directly from R2 in the stateless Worker without passing bytes through the DO.
 - **Auto-fetched `https://` & GitHub URL witnesses (with automatic 5-minute sync TTL):** On `publish` (HTTP or MCP), any `https://` URL cited in `(witness "https://...")` is automatically fetched in the stateless edge Worker (`github.com/<owner>/<repo>/blob/<ref>/<path>` rewritten to `raw.githubusercontent.com`), stored content-addressed in R2, and committed to `GroundedDomainDO` with its `ETag`, `Last-Modified`, and `checked_at` timestamp (optional `GITHUB_TOKEN` supports private repos). On reads (`about`, `notes`, `get_note`), any tracked `https://` witness in scope past its 5-minute TTL is revalidated automatically via DO-coordinated single-flight claiming (`POST /witnesses/claim-expired`) and conditional `If-None-Match` / `If-Modified-Since` requests (`304 Not Modified` bumps `checked_at` via `POST /witnesses/touch`; errors fail-open with a 30s backoff).
 - **GitHub push webhook (`POST /domains/:space/webhooks/github`):** Verifies `X-Hub-Signature-256` when `GITHUB_WEBHOOK_SECRET` is configured, fetches modified cited files from the pushed commit directly into R2, and deletes removed witness URIs — cheaply dirtying affected downstream notes for lazy read-repair on the next read.
@@ -52,8 +52,8 @@
 
 ## Behavior & invariants
 
-- **Deduplicated R2 writes outside the DO:** `putContentAddressedBlob` checks `bucket.head("sha256/<digest>")` first and skips `bucket.put` on a hit, returning `deduplicated: true`.
-- **Zero witness bytes in DO on ingest:** `POST /witnesses/commit` validates `r2_key === "sha256/<content_sha256>"` and verifies existence using `BLOBS.head(r2_key)` — it never reads witness bytes during ingestion.
+- **Deduplicated per-space R2 writes outside the DO:** `putContentAddressedBlob` checks `bucket.head("spaces/<space_sha256>/sha256/<content_sha256>")` first and skips `bucket.put` on a hit, returning `deduplicated: true`.
+- **Zero witness bytes in DO on ingest:** `POST /witnesses/commit` validates `r2_key` matches `spaces/<space_sha256>/sha256/<content_sha256>` (and `x-tether-space-hash`) and verifies existence using `BLOBS.head(r2_key)` — it never reads witness bytes during ingestion.
 - **Metadata fallbacks:** If `byte_length`, `content_type`, or `etag` are omitted on `POST /witnesses/commit`, the DO falls back to `head.size`, `head.httpMetadata?.contentType`, and `head.httpEtag`.
 
 <!--
@@ -61,7 +61,7 @@
 (claim "putContentAddressedBlob hashes bytes with SHA-256, checks bucket.head, and skips bucket.put when the object already exists"
   (witness "../../src/blobs.ts"))
 
-(claim "POST /witnesses/commit verifies blob existence via BLOBS.head without reading blob bytes, enforces r2_key matching sha256/<content_sha256>, and upserts the witnesses table"
+(claim "POST /witnesses/commit verifies blob existence via BLOBS.head without reading blob bytes, enforces r2_key matching spaces/<space_sha256>/sha256/<content_sha256>, and upserts the witnesses table"
   (witness "../../src/domain-do.ts"))
 
 (claim "POST /witnesses/commit falls back to R2 head metadata for byte_length, content_type, and etag when not supplied in the commit body"
@@ -72,7 +72,7 @@
 ## Gotchas & boundaries
 
 - Because witness URIs contain slashes (such as `src/auth/jwt.ts` or external URLs), witness endpoints take `uri` in the JSON body or as a query parameter (`?uri=...`) rather than a URL path segment.
-- `POST /witnesses/commit` returns HTTP `404` if the referenced `sha256/<digest>` blob does not exist in `BLOBS`.
+- `POST /witnesses/commit` returns HTTP `404` if the referenced `spaces/<space_sha256>/sha256/<content_sha256>` blob does not exist in `BLOBS`.
 - Overwriting a witness URI updates the `witnesses` pointer in SQLite without deleting the previous immutable R2 blob.
 
 <!--
