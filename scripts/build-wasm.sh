@@ -8,7 +8,8 @@ OUT_DIR="$ROOT_DIR/src/wasm-pkg"
 cargo build \
   --manifest-path "$WASM_DIR/Cargo.toml" \
   --target wasm32-unknown-unknown \
-  --release
+  --release \
+  --locked
 
 mkdir -p "$OUT_DIR"
 wasm-bindgen \

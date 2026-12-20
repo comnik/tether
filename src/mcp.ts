@@ -445,7 +445,7 @@ async function callTool(
         : undefined;
     const pathPrefix =
       typeof args.path_prefix === "string" && args.path_prefix ? args.path_prefix : undefined;
-    const recursive = args.recursive === false ? false : true;
+    const recursive = args.recursive !== false;
     await ensureFreshUrlWitnesses(space, env, stub, {
       witness_uri: witnessUri,
       witness_prefix: witnessPrefix,
@@ -590,7 +590,7 @@ export async function handleMcpRequest(
     return rpcError(null, -32700, "Parse error");
   }
 
-  if (!body || body.jsonrpc !== "2.0" || typeof body.method !== "string") {
+  if (body?.jsonrpc !== "2.0" || typeof body.method !== "string") {
     return rpcError(body?.id, -32600, "Invalid Request");
   }
 
@@ -682,7 +682,7 @@ export async function handleMcpRequest(
   if (body.method === "prompts/get") {
     const name = typeof body.params?.name === "string" ? body.params.name : "";
     const skill = findSkill(name);
-    if (!skill || !skill.isWorkflow) {
+    if (!skill?.isWorkflow) {
       return rpcError(body.id, -32602, `Prompt not found: ${name}`);
     }
     const args =

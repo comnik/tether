@@ -17,6 +17,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 [[package]]
 name = "autoground"
 version = "0.5.0"
+source = "git+https://github.com/comnik/autoground.git?rev=61fe6aa#61fe6aa8b6fee4a16423a593e7d9b9d5b0e02512"
 dependencies = [
  "base64",
  "image",

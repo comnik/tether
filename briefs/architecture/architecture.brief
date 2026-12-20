@@ -65,7 +65,7 @@
 ;; ── 2. IO-Free autoground WASM Core & JS Bridge ──────────────────────────────
 
 (detail
-  (claim "wasm/Cargo.toml defines tether-wasm depending on autoground via a local path with default-features disabled"
+  (claim "wasm/Cargo.toml defines tether-wasm depending on autoground via a pinned git revision with default-features disabled"
     (witness "../../wasm/Cargo.toml"))
   (claim "scripts/build-wasm.sh compiles tether-wasm for wasm32-unknown-unknown and runs wasm-bindgen with target web into src/wasm-pkg"
     (witness "../../scripts/build-wasm.sh"))
@@ -78,7 +78,7 @@
     (and
       "cloudflare.config.ts configures the Worker entrypoint as src/index.ts"
       "autoground compiled with default-features disabled has no filesystem or network IO"
-      "wasm/Cargo.toml defines tether-wasm depending on autoground via a local path with default-features disabled"
+      "wasm/Cargo.toml defines tether-wasm depending on autoground via a pinned git revision with default-features disabled"
       "scripts/build-wasm.sh compiles tether-wasm for wasm32-unknown-unknown and runs wasm-bindgen with target web into src/wasm-pkg"
       "src/wasm.ts imports tether_wasm_bg.wasm and tether_wasm.js from src/wasm-pkg and initializes the module synchronously once via initSync"
       "src/index.ts and src/domain-do.ts call into src/wasm.ts for engine metadata, brief inspection, and check sessions")))

@@ -86,11 +86,8 @@ export function extractCitedUrls(source: string): string[] {
   const urls = new Set<string>();
   const witnessRegex = /\(witness\s+([^)]+)\)/g;
   const stringRegex = /"([^"]+)"/g;
-  let wm: RegExpExecArray | null;
-  while ((wm = witnessRegex.exec(source)) !== null) {
-    let sm: RegExpExecArray | null;
-    stringRegex.lastIndex = 0;
-    while ((sm = stringRegex.exec(wm[1])) !== null) {
+  for (const wm of source.matchAll(witnessRegex)) {
+    for (const sm of wm[1].matchAll(stringRegex)) {
       const candidate = sm[1];
       if (isFetchableUrl(candidate)) {
         urls.add(candidate);

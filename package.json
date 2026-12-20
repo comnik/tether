@@ -7,15 +7,21 @@
     "build:wasm": "./scripts/build-wasm.sh",
     "sync:skills": "node scripts/sync-skills.mjs",
     "build": "cf build",
+    "lint": "biome lint .",
+    "format:check": "biome format .",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run lint && npm run typecheck && npm test",
     "dev": "cf dev",
     "deploy": "cf deploy",
     "smoke:jev": "node scripts/smoke-jev.mjs"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
     "@cloudflare/workers-types": "^4.20260405.0",
     "cf": "^1.2.0",
     "typescript": "^5.8.2",
+    "vitest": "^5.1.2",
     "wrangler": "^4.10.0"
   }
 }

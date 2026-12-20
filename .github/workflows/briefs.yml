@@ -1,0 +1,100 @@
+name: Briefs
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "wasm/**"
+      - "scripts/**"
+      - "briefs/**"
+      - "cloudflare.config.ts"
+      - "package.json"
+      - ".github/workflows/briefs.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "wasm/**"
+      - "scripts/**"
+      - "briefs/**"
+      - "cloudflare.config.ts"
+      - "package.json"
+      - ".github/workflows/briefs.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: briefs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  architecture:
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download autoground CLI
+        run: |
+          mkdir -p .bin
+          curl -fsSL https://github.com/comnik/autoground/releases/latest/download/autoground-x86_64-unknown-linux-musl.tar.gz \
+            | tar -xz -C .bin
+          chmod +x .bin/autoground
+          ./.bin/autoground --version
+
+      - name: Check architecture briefs
+        env:
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+        run: |
+          for attempt in 1 2 3; do
+            set +e
+            ./.bin/autoground check briefs/architecture --budget 20 --out .autoground-trace/architecture
+            status=$?
+            set -e
+            if [ "$status" -eq 0 ] || [ "$status" -ne 1 ] || [ "$attempt" -eq 3 ]; then
+              exit "$status"
+            fi
+            echo "Attempt $attempt returned exit code 1; retrying for oracle nondeterminism..."
+          done
+
+      - name: Upload trace on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autoground-trace-architecture
+          path: .autoground-trace/architecture
+
+  api:
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download autoground CLI
+        run: |
+          mkdir -p .bin
+          curl -fsSL https://github.com/comnik/autoground/releases/latest/download/autoground-x86_64-unknown-linux-musl.tar.gz \
+            | tar -xz -C .bin
+          chmod +x .bin/autoground
+          ./.bin/autoground --version
+
+      - name: Check API feature map briefs
+        env:
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+        run: |
+          for attempt in 1 2 3; do
+            set +e
+            ./.bin/autoground check briefs/api --budget 20 --out .autoground-trace/api
+            status=$?
+            set -e
+            if [ "$status" -eq 0 ] || [ "$status" -ne 1 ] || [ "$attempt" -eq 3 ]; then
+              exit "$status"
+            fi
+            echo "Attempt $attempt returned exit code 1; retrying for oracle nondeterminism..."
+          done
+
+      - name: Upload trace on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autoground-trace-api
+          path: .autoground-trace/api
