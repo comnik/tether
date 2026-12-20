@@ -1007,14 +1007,38 @@ mark {
 .callout.danger .callout-title { color: var(--bad); }
 
 .assumption-list {
-  margin: 0;
-  padding-left: 18px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: assumption;
 }
 .assumption-list li {
-  margin: 8px 0;
+  counter-increment: assumption;
+  position: relative;
+  padding: 7px 0 7px 38px;
+  border-bottom: 1px solid var(--line);
   font-size: 14.5px;
-  line-height: 1.52;
+  line-height: 1.54;
   color: var(--ink);
+}
+.assumption-list li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.assumption-list li::before {
+  content: counter(assumption, lower-roman) ".";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  width: 28px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-style: italic;
+  font-weight: 500;
+  font-size: 12.5px;
+  line-height: 22px;
+  color: var(--unk);
+  user-select: none;
 }
 
 .ref-row {

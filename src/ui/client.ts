@@ -817,12 +817,12 @@ export const UI_CLIENT_SCRIPT = `
       (filteredAssumptions.length > 0
         ? '<div class="callout assumptions" style="margin-top:22px">' +
             '<div class="callout-title"><mark>Explicit assumptions</mark> <span class="margin-note">(' + filteredAssumptions.length + ")</span></div>" +
-            '<ul class="assumption-list">' +
+            '<ol class="assumption-list">' +
             filteredAssumptions.map((a) => (
               "<li>" + esc(a.text) + ' <button class="wiki-link" style="margin-left:6px" data-open-kind="note" data-open-key="' +
               esc(a.note_path) + '" data-from-pane="' + paneIndex + '">' + esc(a.note_path) + "</button></li>"
             )).join("") +
-            "</ul>" +
+            "</ol>" +
           "</div>"
         : "")
     );
@@ -940,9 +940,9 @@ export const UI_CLIENT_SCRIPT = `
         (assumptions.length > 0
           ? '<div class="callout assumptions" style="margin-top:20px">' +
               '<div class="callout-title"><mark>Explicit assumptions</mark> <span class="margin-note">(' + assumptions.length + ")</span></div>" +
-              '<ul class="assumption-list">' +
+              '<ol class="assumption-list">' +
               assumptions.map((a) => "<li>" + esc(a) + "</li>").join("") +
-              "</ul>" +
+              "</ol>" +
             "</div>"
           : "");
     } else {
@@ -954,9 +954,9 @@ export const UI_CLIENT_SCRIPT = `
         parts.push(
           '<div class="callout assumptions">' +
             '<div class="callout-title"><mark>Explicit assumptions</mark> <span class="margin-note">(' + assumptions.length + ")</span></div>" +
-            '<ul class="assumption-list">' +
+            '<ol class="assumption-list">' +
             assumptions.map((a) => "<li>" + esc(a) + "</li>").join("") +
-            "</ul>" +
+            "</ol>" +
           "</div>"
         );
       }
@@ -1085,9 +1085,9 @@ export const UI_CLIENT_SCRIPT = `
       )).join("") +
       (assumptions.length > 0
         ? '<div class="callout assumptions"><div class="callout-title"><mark>Assumptions</mark> <span class="margin-note">(' + assumptions.length + ")</span></div>" +
-          '<ul class="assumption-list">' +
+          '<ol class="assumption-list">' +
           assumptions.map((a) => "<li>" + esc(a.text) + ' <span class="margin-note">(' + esc(a.note_path) + ")</span></li>").join("") +
-          "</ul></div>"
+          "</ol></div>"
         : "");
 
     let sourceHtml = "";
