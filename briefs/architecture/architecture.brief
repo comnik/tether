@@ -16,6 +16,7 @@
 (name inspect_brief)
 (name putContentAddressedBlob)
 (name handleMcpRequest)
+(name ensureFreshUrlWitnesses)
 
 ;; ── Explicit Cross-Repo Assumption ───────────────────────────────────────────
 
@@ -204,16 +205,22 @@
       "dirtyNotesForWitness queries edges by witness_uri to mark citing notes dirty and increment dirty_gen"
       "repairDirtyBatch queries edges by note_id to discover cited witness URIs for dirty notes")))
 
-;; ── 6. Always-Fresh Lazy Read-Repair, Single-Flight Coalescing & CAS ─────────
+;; ── 6. Invariant: Reads Always Return Fresh Results Modulo URL TTL ───────────
 
 (detail
+  (claim "Before forwarding to GroundedDomainDO, src/index.ts and src/mcp.ts run ensureFreshUrlWitnesses on about, notes (unless repair=false), and notes/:id reads"
+    (witness "../../src/index.ts" "../../src/mcp.ts"))
+  (claim "ensureFreshUrlWitnesses claims https witnesses past the 5-minute URL_WITNESS_TTL_MS via POST /witnesses/claim-expired with DO inflightUrlRefreshes single-flight coalescing, issues conditional If-None-Match and If-Modified-Since requests, commits on HTTP 200, and calls POST /witnesses/touch on HTTP 304 or a 30-second fail-open error backoff"
+    (witness "../../src/fetch-witness.ts" "../../src/domain-do.ts"))
   (claim "POST /witnesses/commit dirties citing notes via dirtyNotesForWitness only when content_sha256 changes, and DELETE /witnesses dirties citing notes"
     (witness "../../src/domain-do.ts"))
   (claim "Creating, updating with a changed content_sha256, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
     (witness "../../src/domain-do.ts"))
-  (claim "GroundedDomainDO, src/index.ts, and src/mcp.ts expose no /check or /recheck route or tool; reads at GET /about, GET /notes, GET /notes/:id, and GET /status call ensureFresh to repair dirty notes on demand"
+  (claim "POST /notes/commit marks the written note dirty, and POST /notes/publish marks the written note dirty if any cited witness or other namespaced note changed while verification was in flight"
+    (witness "../../src/domain-do.ts"))
+  (claim "GroundedDomainDO, src/index.ts, and src/mcp.ts expose no /check or /recheck route or tool; GET /about and GET /notes/:id always call ensureFresh, and GET /notes and GET /status call ensureFresh unless repair=false"
     (witness "../../src/domain-do.ts" "../../src/index.ts" "../../src/mcp.ts"))
-  (claim "ensureFresh uses the per-note inflightRepairs map keyed by note id and dirty_gen so concurrent readers coalesce onto a single repairDirtyBatch promise"
+  (claim "ensureFresh coalesces concurrent readers through inflightRepairs keyed by note id and dirty_gen and loops up to 5 attempts if a concurrent write bumps dirty_gen mid-repair"
     (witness "../../src/domain-do.ts"))
   (claim "repairDirtyBatch loads namespaces and available cited witness blobs into one WasmCheckSession, resolves oracle_cache hits before running drained batches in parallel with runJevBatch, persists newly resolved answers and checks, and clears dirty only when dirty_gen still matches"
     (witness "../../src/domain-do.ts"))
@@ -222,12 +229,15 @@
   (claim "POST /notes/publish and POST /notes/commit enforce compare-and-swap via checkCas both before async work and right before SQLite writes, returning HTTP 409 on missing or mismatched expected_sha256 for existing notes"
     (witness "../../src/domain-do.ts"))
 
-  (claim "Tether keeps reads fresh via downstream dirtying and single-flight read-repair, enforces CAS on note writes, and exposes no manual check or recheck API"
+  (claim "Reading a note via about, notes/:id, or notes (unless repair=false) returns a freshly verified result modulo the 5-minute external URL TTL (with 30-second fail-open origin error backoff and a 5-attempt repair loop cap), while note writes enforce CAS and no manual check or recheck API is exposed"
     (and
+      "Before forwarding to GroundedDomainDO, src/index.ts and src/mcp.ts run ensureFreshUrlWitnesses on about, notes (unless repair=false), and notes/:id reads"
+      "ensureFreshUrlWitnesses claims https witnesses past the 5-minute URL_WITNESS_TTL_MS via POST /witnesses/claim-expired with DO inflightUrlRefreshes single-flight coalescing, issues conditional If-None-Match and If-Modified-Since requests, commits on HTTP 200, and calls POST /witnesses/touch on HTTP 304 or a 30-second fail-open error backoff"
       "POST /witnesses/commit dirties citing notes via dirtyNotesForWitness only when content_sha256 changes, and DELETE /witnesses dirties citing notes"
       "Creating, updating with a changed content_sha256, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
-      "GroundedDomainDO, src/index.ts, and src/mcp.ts expose no /check or /recheck route or tool; reads at GET /about, GET /notes, GET /notes/:id, and GET /status call ensureFresh to repair dirty notes on demand"
-      "ensureFresh uses the per-note inflightRepairs map keyed by note id and dirty_gen so concurrent readers coalesce onto a single repairDirtyBatch promise"
+      "POST /notes/commit marks the written note dirty, and POST /notes/publish marks the written note dirty if any cited witness or other namespaced note changed while verification was in flight"
+      "GroundedDomainDO, src/index.ts, and src/mcp.ts expose no /check or /recheck route or tool; GET /about and GET /notes/:id always call ensureFresh, and GET /notes and GET /status call ensureFresh unless repair=false"
+      "ensureFresh coalesces concurrent readers through inflightRepairs keyed by note id and dirty_gen and loops up to 5 attempts if a concurrent write bumps dirty_gen mid-repair"
       "repairDirtyBatch loads namespaces and available cited witness blobs into one WasmCheckSession, resolves oracle_cache hits before running drained batches in parallel with runJevBatch, persists newly resolved answers and checks, and clears dirty only when dirty_gen still matches"
       "POST /notes/publish and POST /notes/commit enforce compare-and-swap via checkCas both before async work and right before SQLite writes, returning HTTP 409 on missing or mismatched expected_sha256 for existing notes")))
 
