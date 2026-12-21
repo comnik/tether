@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
     />
     <style>
       :root {
@@ -30,6 +30,7 @@
         --line-strong: rgba(20, 20, 18, 0.28);
         --sans: 'Inter', system-ui, -apple-system, sans-serif;
         --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        --hand: 'Caveat', 'Bradley Hand', 'Segoe Print', cursive;
         --ease: cubic-bezier(0.23, 1, 0.32, 1);
         --paper-shadow:
           0 0 0 1px rgba(20, 20, 18, 0.06),
@@ -186,7 +187,7 @@
         width: 100%;
         max-width: 1344px;
         margin: 0 auto;
-        padding: clamp(22px, 3.8vh, 40px) clamp(16px, 3.6vw, 48px) clamp(18px, 3vh, 28px);
+        padding: clamp(18px, 3vh, 32px) clamp(16px, 3.6vw, 48px) clamp(16px, 2.4vh, 24px);
         display: flex;
         flex-wrap: wrap;
         align-items: flex-end;
@@ -195,7 +196,7 @@
       }
 
       .headline-wrap {
-        max-width: 820px;
+        max-width: 780px;
       }
 
       h1 {
@@ -212,10 +213,40 @@
       }
 
       .subtitle {
-        margin: 10px 0 0;
+        margin: 12px 0 0;
         font-size: 14.5px;
-        line-height: 1.48;
+        line-height: 1.45;
         color: var(--ink-soft);
+      }
+
+      .subtitle + .subtitle {
+        margin-top: 5px;
+      }
+
+      .subtitle strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .subtitle .forces {
+        color: var(--accent);
+        width: 12px;
+        height: 12px;
+        margin-right: 4px;
+        vertical-align: -0.1em;
+      }
+
+      .subtitle a {
+        color: var(--accent-deep);
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        text-decoration-color: rgba(196, 67, 16, 0.42);
+        transition: color 160ms ease, text-decoration-color 160ms ease;
+      }
+
+      .subtitle a:hover {
+        color: var(--accent);
+        text-decoration-color: var(--accent);
       }
 
       /* ── Big Tether Switch ────────────────────────────────────── */
@@ -337,7 +368,53 @@
         width: 100%;
         max-width: 1344px;
         margin: 0 auto;
-        padding: clamp(22px, 3.6vh, 38px) clamp(16px, 3.6vw, 48px) clamp(26px, 4.4vh, 46px);
+        padding: clamp(14px, 2.2vh, 24px) clamp(16px, 3.6vw, 48px) clamp(24px, 3.8vh, 40px);
+      }
+
+      /* Hand-written drafting annotation directly on the blueprint grid */
+      .hand-note {
+        position: relative;
+        display: flex;
+        align-items: flex-end;
+        margin: 0 0 14px;
+        padding-left: 8px;
+        pointer-events: none;
+        user-select: none;
+      }
+
+      .hand-note-left {
+        display: inline-flex;
+        align-items: flex-end;
+        gap: 10px;
+        max-width: 720px;
+      }
+
+      .hand-arrow-down {
+        width: 34px;
+        height: 30px;
+        flex-shrink: 0;
+        color: var(--accent);
+        opacity: 0.85;
+        transform: translateY(4px);
+      }
+
+      .hand-text {
+        margin: 0;
+        font-family: var(--hand);
+        font-size: clamp(19px, 1.55vw, 22px);
+        font-weight: 500;
+        line-height: 1.15;
+        letter-spacing: 0.005em;
+        color: #4d4a44;
+        transform: rotate(-0.85deg);
+        transform-origin: left bottom;
+      }
+
+      .hand-text em {
+        font-style: normal;
+        font-weight: 600;
+        color: var(--accent-deep);
+        background-image: linear-gradient(transparent 84%, rgba(255, 94, 31, 0.34) 84%);
       }
 
       .stage {
@@ -1166,6 +1243,16 @@
           min-width: 0;
         }
 
+        .hand-note {
+          padding-left: 0;
+          margin-bottom: 12px;
+        }
+
+        .hand-text {
+          font-size: 19px;
+          transform: rotate(-0.5deg);
+        }
+
         .docs {
           grid-template-columns: 1fr;
           gap: 0;
@@ -1320,12 +1407,15 @@
     <main class="main">
       <section class="intro" aria-label="Interactive memory drift demo">
         <div class="headline-wrap">
-          <h1>
-            Agents don’t have to trust each other’s recollections.<br />
-            <em>They only read what’s still true.</em>
-          </h1>
+          <h1>tether is a self-verifying memory system for agents.</h1>
           <p class="subtitle">
-            Edit the rate limit in <strong>changelog.md</strong> or try introducing a mismatch in the blogpost, then flip Tether on or off to see what the bots do.
+            <strong><svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" /></svg>bi-directional references</strong>, so agents can discover when others build on their work.
+          </p>
+          <p class="subtitle">
+            <strong><svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" /></svg>self-verifying claims</strong>, so nothing ever drifts silently (powered by <a href="https://autoground.org">autoground</a>).
+          </p>
+          <p class="subtitle">
+            <strong><svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" /></svg>one-click deploy to Cloudflare</strong> Durable Objects, for less than a single agent session a month.
           </p>
         </div>
 
@@ -1336,14 +1426,14 @@
             type="button"
             role="switch"
             aria-checked="true"
-            aria-label="Enable or disable Tether"
+            aria-label="Enable or disable tether"
           >
-            <span class="switch-half switch-off">Tether off</span>
+            <span class="switch-half switch-off">tether off</span>
             <span class="switch-half switch-on">
               <svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                 <path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
               </svg>
-              Tether on
+              tether on
             </span>
           </button>
           <div class="switch-caption" id="switch-caption" data-on="true">
@@ -1354,6 +1444,29 @@
 
       <section class="workspace-band" aria-label="Connected release artifacts">
         <div class="workspace-inner">
+          <div class="hand-note" aria-hidden="true">
+            <div class="hand-note-left">
+              <svg class="hand-arrow-down" viewBox="0 0 36 32" fill="none">
+                <path
+                  d="M32 5 C20 5, 11 11, 10 26"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                />
+                <path
+                  d="M5.5 21.5 L10 27.5 L15 22"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <p class="hand-text">
+                Edit the rate limit in <em>changelog.md</em> or try introducing a mismatch in the <em>blogpost</em>, then flip <em>tether</em> on or off to see what the bots do.
+              </p>
+            </div>
+          </div>
+
           <div class="stage" id="stage">
             <svg class="wires" id="wires" aria-hidden="true"></svg>
 
@@ -1365,7 +1478,7 @@
                 <b class="corner c-bl" aria-hidden="true"></b>
                 <b class="corner c-br" aria-hidden="true"></b>
                 <div class="art-head">
-                  <span class="art-title">changelog.md <span class="art-kind">/ markdown</span></span>
+                  <span class="art-title">changelog.md <span class="art-kind"></span></span>
                   <span class="badge" id="badge-source" data-tone="grounded">Witness</span>
                 </div>
                 <div class="art-body md-body">
@@ -1430,11 +1543,10 @@
                 <b class="corner c-bl" aria-hidden="true"></b>
                 <b class="corner c-br" aria-hidden="true"></b>
                 <div class="art-head">
-                  <span class="art-title">launch-post <span class="art-kind">/ blogpost</span></span>
+                  <span class="art-title">launch-post <span class="art-kind"></span></span>
                   <span class="badge" id="badge-blog" data-tone="grounded">Grounded</span>
                 </div>
                 <div class="art-body blog-body">
-                  <div class="blog-kicker">Release announcement — maintained by Bot A</div>
                   <h2 class="blog-title">Introducing v2.4 for Pro teams</h2>
                   <p class="blog-copy">
                     Today we’re shipping v2.4 with streaming responses and a Pro rate limit of
@@ -1472,7 +1584,7 @@
                 <b class="corner c-bl" aria-hidden="true"></b>
                 <b class="corner c-br" aria-hidden="true"></b>
                 <div class="art-head">
-                  <span class="art-title">acme.dev/pricing <span class="art-kind">/ landing page</span></span>
+                  <span class="art-title">acme.dev/pricing <span class="art-kind"></span></span>
                   <span class="badge" id="badge-landing" data-tone="grounded">Grounded</span>
                 </div>
                 <div class="art-body lp-body">
@@ -1527,7 +1639,7 @@
       <div class="activity-log" aria-live="polite">
         <span class="log-tag" id="log-tag" data-tone="grounded">Grounded</span>
         <span class="log-text" id="log-text">
-          All three artifacts match <strong>changelog.md (100 req/min)</strong>. Edit a limit or flip the Tether switch to test drift.
+          All three artifacts match <strong>changelog.md (100 req/min)</strong>. Edit a limit or flip the tether switch to test drift.
         </span>
       </div>
       <div class="quick-actions">
@@ -1984,7 +2096,7 @@
 
           if (state.tetherOn) {
             reconcileWithBots(
-              `<strong>changelog.md</strong> changed to <strong>${fmt(v)} req/min</strong> — Tether flagged downstream drift and dispatched the bots.`,
+              `<strong>changelog.md</strong> changed to <strong>${fmt(v)} req/min</strong> — tether flagged downstream drift and dispatched the bots.`,
             );
           } else {
             renderSteadyState();
@@ -1993,7 +2105,7 @@
               setLog(
                 'Silent drift',
                 'alert',
-                `<strong>changelog.md</strong> changed to <strong>${fmt(v)} req/min</strong>, but with Tether off the blogpost and pricing page still show old limits.`,
+                `<strong>changelog.md</strong> changed to <strong>${fmt(v)} req/min</strong>, but with tether off the blogpost and pricing page still show old limits.`,
                 false,
               );
             } else {
