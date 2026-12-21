@@ -3,50 +3,1442 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>tether</title>
+    <title>tether ⊩ — Agents only read what’s still true</title>
+    <meta
+      name="description"
+      content="Compare shared agent memory without and with Tether. Catch bad claims before publish and stale memories on read."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    />
     <style>
       :root {
-        color-scheme: light dark;
+        --ground: #f7f6f3;
+        --surface: #ffffff;
+        --surface-muted: #f2f1ec;
+        --dark: #0a0a0a;
+        --accent: #ff5e1f;
+        --accent-deep: #c44310;
+        --glow: #fff1b8;
+        --ink: #1e1e1e;
+        --ink-soft: #666560;
+        --line: rgba(20, 20, 18, 0.14);
+        --line-strong: rgba(20, 20, 18, 0.28);
+        --sans: 'Inter', system-ui, -apple-system, sans-serif;
+        --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        --paper-shadow:
+          0 0 0 1px rgba(20, 20, 18, 0.06),
+          0 4px 16px -6px rgba(20, 20, 18, 0.1),
+          0 14px 34px -16px rgba(20, 20, 18, 0.18);
       }
 
-      body {
-        margin: 0;
-        min-height: 100svh;
-        display: grid;
-        place-items: center;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        line-height: 1.5;
-        padding: 2rem;
+      *,
+      *::before,
+      *::after {
         box-sizing: border-box;
       }
 
-      main {
-        max-width: 36rem;
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+      }
+
+      body {
+        min-height: 100svh;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        background-color: var(--ground);
+        background-image:
+          linear-gradient(90deg, rgba(20, 20, 18, 0.045) 1px, transparent 1px),
+          linear-gradient(rgba(20, 20, 18, 0.045) 1px, transparent 1px);
+        background-size: 44px 44px;
+        color: var(--ink);
+        font-family: var(--sans);
+        -webkit-font-smoothing: antialiased;
+        overflow-x: hidden;
+      }
+
+      /* ── Top bar ──────────────────────────────────────────────── */
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 12px clamp(16px, 4vw, 48px);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        text-decoration: none;
+        color: var(--ink);
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        white-space: nowrap;
+      }
+
+      .brand span {
+        font-family: var(--mono);
+        font-weight: 500;
+        color: var(--accent);
+      }
+
+      .cta-group {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 36px;
+        padding: 0 16px;
+        font-family: var(--mono);
+        font-size: 11px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        text-decoration: none;
+        border-radius: 0;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          background-color 160ms ease,
+          color 160ms ease,
+          border-color 160ms ease,
+          transform 150ms ease-out;
+      }
+
+      .btn:active {
+        transform: translateY(1px);
+      }
+
+      .btn:focus-visible,
+      .chapter:focus-visible,
+      .ctrl-btn:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      .btn-secondary {
+        background: transparent;
+        color: var(--ink);
+        border: 1px solid var(--ink);
+      }
+
+      .btn-secondary:hover {
+        background: rgba(20, 20, 18, 0.06);
+      }
+
+      .btn-primary {
+        background: var(--accent);
+        color: #ffffff;
+        border: 1px solid var(--accent);
+      }
+
+      .btn-primary:hover {
+        background: var(--accent-deep);
+        border-color: var(--accent-deep);
+      }
+
+      /* ── Main full-viewport stage ─────────────────────────────── */
+      .main {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        width: 100%;
+      }
+
+      .intro {
+        width: 100%;
+        max-width: 1320px;
+        margin: 0 auto;
+        padding: clamp(18px, 3vh, 28px) clamp(16px, 4vw, 48px) clamp(14px, 2.2vh, 22px);
+        display: grid;
+        grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
+        gap: 12px 40px;
+        align-items: end;
       }
 
       h1 {
-        font-size: 1.5rem;
-        font-weight: 600;
-        margin: 0 0 0.5rem;
-      }
-
-      p {
         margin: 0;
-        opacity: 0.75;
+        font-size: clamp(1.55rem, 2.7vw, 2.35rem);
+        line-height: 1.05;
+        font-weight: 700;
+        letter-spacing: -0.032em;
       }
 
-      a {
-        color: inherit;
+      h1 em {
+        font-style: normal;
+        color: var(--accent);
+      }
+
+      .narration {
+        margin: 0;
+        font-size: 14px;
+        line-height: 1.48;
+        color: var(--ink-soft);
+      }
+
+      .narration strong {
+        color: var(--ink);
+        font-weight: 500;
+      }
+
+      /* ── Stacked comparison lanes ─────────────────────────────── */
+      .lanes {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+      }
+
+      .lane {
+        width: 100%;
+        border-top: 1px solid var(--line);
+      }
+
+      .lane-without {
+        opacity: 0.92;
+      }
+
+      .lane-with {
+        border-top: 2px solid var(--accent);
+        background: linear-gradient(
+          180deg,
+          rgba(255, 94, 31, 0.055) 0%,
+          rgba(255, 241, 184, 0.14) 100%
+        );
+        border-bottom: 1px solid rgba(255, 94, 31, 0.25);
+      }
+
+      .lane-inner {
+        width: 100%;
+        max-width: 1320px;
+        margin: 0 auto;
+        padding: clamp(12px, 2vh, 18px) clamp(16px, 4vw, 48px) clamp(14px, 2vh, 18px);
+      }
+
+      .lane-with .lane-inner {
+        padding-bottom: clamp(44px, 5.8vh, 56px);
+      }
+
+      .lane-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 10px;
+        font-family: var(--mono);
+        font-size: 11px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+
+      .lane-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--ink-soft);
+      }
+
+      .lane-with .lane-label {
+        background: var(--accent);
+        color: #ffffff;
+        padding: 3px 9px;
+      }
+
+      .lane-status {
+        color: var(--ink-soft);
+        font-size: 10.5px;
+      }
+
+      .lane-status[data-tone='alert'] {
+        color: var(--dark);
+        font-weight: 500;
+      }
+
+      .lane-status[data-tone='grounded'] {
+        color: var(--accent-deep);
+        font-weight: 500;
+      }
+
+      .stage {
+        position: relative;
+        width: 100%;
+      }
+
+      .wires {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        overflow: visible;
+        z-index: 1;
+      }
+
+      .docs {
+        position: relative;
+        z-index: 2;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: clamp(28px, 5.5vw, 96px);
+        align-items: stretch;
+      }
+
+      .doc {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        background: var(--surface-muted);
+        box-shadow: 0 0 0 1px rgba(20, 20, 18, 0.14);
+        min-height: 114px;
+        transition: box-shadow 220ms ease, background-color 220ms ease;
+      }
+
+      .lane-with .doc {
+        background: var(--surface);
+        box-shadow: var(--paper-shadow);
+        min-height: 132px;
+      }
+
+      .doc[data-state='grounded'] {
+        box-shadow:
+          0 0 0 1.5px var(--accent),
+          0 6px 18px -6px rgba(255, 94, 31, 0.2),
+          0 16px 34px -16px rgba(20, 20, 18, 0.16);
+      }
+
+      .doc[data-state='blocked'],
+      .doc[data-state='drifted'] {
+        box-shadow:
+          0 0 0 1.5px var(--dark),
+          0 6px 18px -6px rgba(20, 20, 18, 0.18);
+      }
+
+      .doc-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 12px;
+        border-bottom: 1px solid var(--line);
+        font-family: var(--mono);
+        font-size: 10.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+
+      .doc-name {
+        color: var(--ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .badge {
+        flex-shrink: 0;
+        font-family: var(--mono);
+        font-size: 9.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        padding: 2px 6px;
+        border: 1px solid var(--line-strong);
+        color: var(--ink-soft);
+        transition:
+          background-color 180ms ease,
+          color 180ms ease,
+          border-color 180ms ease;
+      }
+
+      .badge[data-tone='grounded'] {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: #ffffff;
+      }
+
+      .badge[data-tone='blocked'],
+      .badge[data-tone='drifted'],
+      .badge[data-tone='bad'] {
+        border-color: var(--dark);
+        background: var(--dark);
+        color: #ffffff;
+      }
+
+      .badge[data-tone='updated'] {
+        border-color: var(--accent);
+        background: var(--glow);
+        color: var(--ink);
+      }
+
+      .doc-body {
+        flex: 1;
+        padding: 12px 12px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .lane-with .doc-body {
+        padding: 14px 14px 12px;
+        gap: 8px;
+      }
+
+      .doc-line {
+        margin: 0;
+        font-size: 14.5px;
+        line-height: 1.42;
+        color: var(--ink);
+      }
+
+      .lane-with .doc-line {
+        font-size: 15.5px;
+      }
+
+      .val {
+        display: inline;
+        padding: 1px 4px;
+        font-family: var(--mono);
+        font-size: 0.9em;
+        font-weight: 500;
+        transition:
+          background-color 200ms ease,
+          color 200ms ease;
+      }
+
+      .val[data-tone='glow'] {
+        background: var(--glow);
+        color: var(--ink);
+      }
+
+      .val[data-tone='error'] {
+        background: var(--dark);
+        color: #ffffff;
+        text-decoration: line-through;
+      }
+
+      .val[data-tone='bad'] {
+        background: var(--dark);
+        color: #ffffff;
+      }
+
+      .val[data-tone='ok'] {
+        background: rgba(255, 94, 31, 0.14);
+        color: var(--accent-deep);
+      }
+
+      .val[data-tone='stale'] {
+        background: rgba(20, 20, 18, 0.09);
+        color: var(--ink-soft);
+        text-decoration: line-through;
+      }
+
+      .doc-meta {
+        margin-top: auto;
+        padding-top: 7px;
+        border-top: 1px solid var(--line);
+        font-family: var(--mono);
+        font-size: 10.5px;
+        line-height: 1.35;
+        color: var(--ink-soft);
+        min-height: 1.4em;
+      }
+
+      .doc-meta[data-tone='alert'] {
+        color: var(--dark);
+        border-top-color: rgba(10, 10, 10, 0.55);
+        font-weight: 500;
+      }
+
+      .doc-meta[data-tone='grounded'] {
+        color: var(--accent-deep);
+        border-top-color: rgba(255, 94, 31, 0.6);
+        font-weight: 500;
+      }
+
+      /* Wire labels */
+      .edge-label {
+        position: absolute;
+        z-index: 3;
+        transform: translate(-50%, -50%);
+        padding: 2px 6px;
+        background: var(--ground);
+        font-family: var(--mono);
+        font-size: 9.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        white-space: nowrap;
+        pointer-events: none;
+        opacity: 0;
+        transition:
+          opacity 220ms ease,
+          color 180ms ease,
+          background-color 180ms ease;
+      }
+
+      .lane-with .edge-label {
+        background: #fdf6ec;
+      }
+
+      .edge-label.visible {
+        opacity: 1;
+      }
+
+      .edge-label[data-tone='muted'] {
+        color: var(--ink-soft);
+      }
+
+      .edge-label[data-tone='grounded'] {
+        background: var(--accent);
+        color: #ffffff;
+      }
+
+      .edge-label[data-tone='alert'] {
+        background: var(--dark);
+        color: #ffffff;
+      }
+
+      /* Live cursors */
+      .cursor {
+        position: absolute;
+        top: 0;
+        left: 0;
+        z-index: 10;
+        pointer-events: none;
+        opacity: 0;
+        transform: translate3d(0, 0, 0);
+        transition:
+          transform 620ms cubic-bezier(0.23, 1, 0.32, 1),
+          opacity 220ms ease;
+      }
+
+      .cursor.visible {
+        opacity: 1;
+      }
+
+      .cursor svg {
+        display: block;
+        width: 12px;
+        height: 14px;
+      }
+
+      .cursor-tag {
+        margin-left: 10px;
+        margin-top: -2px;
+        display: inline-block;
+        padding: 1px 5px;
+        font-family: var(--mono);
+        font-size: 9px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #ffffff;
+        white-space: nowrap;
+      }
+
+      .c-a .cursor-tag { background: var(--accent); }
+      .c-b .cursor-tag { background: var(--dark); }
+      .c-c .cursor-tag { background: var(--ink-soft); }
+
+      /* ── Bottom chapter timeline ──────────────────────────────── */
+      .timeline {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: stretch;
+        border-top: 1px solid var(--line);
+        background: rgba(247, 246, 243, 0.94);
+      }
+
+      .chapters {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+
+      .chapter {
+        position: relative;
+        appearance: none;
+        background: transparent;
+        border: 0;
+        border-right: 1px solid var(--line);
+        padding: 12px clamp(12px, 2vw, 24px);
+        text-align: left;
+        cursor: pointer;
+        font-family: var(--mono);
+        font-size: 11px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ink-soft);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        transition:
+          color 160ms ease,
+          background-color 160ms ease;
+      }
+
+      .chapter:hover {
+        color: var(--ink);
+        background: rgba(20, 20, 18, 0.03);
+      }
+
+      .chapter[aria-selected='true'] {
+        color: var(--ink);
+      }
+
+      .chapter-num {
+        color: var(--accent);
+      }
+
+      .chapter-bar {
+        position: absolute;
+        left: 0;
+        top: -1px;
+        height: 2px;
+        width: 100%;
+        background: var(--accent);
+        transform-origin: left center;
+        transform: scaleX(0);
+      }
+
+      .controls {
+        display: flex;
+        align-items: stretch;
+      }
+
+      .ctrl-btn {
+        appearance: none;
+        background: transparent;
+        border: 0;
+        border-left: 1px solid var(--line);
+        padding: 0 20px;
+        font-family: var(--mono);
+        font-size: 11px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--ink);
+        cursor: pointer;
+        transition: background-color 160ms ease;
+      }
+
+      .ctrl-btn:hover {
+        background: rgba(20, 20, 18, 0.05);
+      }
+
+      /* ── Responsive ───────────────────────────────────────────── */
+      @media (max-width: 960px) {
+        .intro {
+          grid-template-columns: 1fr;
+          gap: 8px;
+        }
+
+        .docs {
+          grid-template-columns: 1fr;
+          gap: 12px;
+        }
+
+        .doc,
+        .lane-with .doc {
+          min-height: 0;
+        }
+
+        .lane-with .lane-inner {
+          padding-bottom: 20px;
+        }
+
+        .wires,
+        .edge-label,
+        .cursor {
+          display: none;
+        }
+
+        .timeline {
+          grid-template-columns: 1fr;
+        }
+
+        .chapters {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .chapter {
+          border-bottom: 1px solid var(--line);
+        }
+
+        .ctrl-btn {
+          height: 44px;
+          flex: 1;
+          border-left: 0;
+        }
+
+        .ctrl-btn + .ctrl-btn {
+          border-left: 1px solid var(--line);
+        }
+      }
+
+      @media (max-width: 560px) {
+        .topbar {
+          flex-wrap: wrap;
+        }
+
+        .cta-group {
+          width: 100%;
+        }
+
+        .btn {
+          flex: 1;
+          padding: 0 10px;
+          font-size: 10.5px;
+        }
+
+        .chapter {
+          font-size: 10px;
+          padding: 11px 12px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .cursor,
+        .doc,
+        .badge,
+        .val,
+        .edge-label,
+        .btn {
+          transition: none;
+        }
       }
     </style>
   </head>
   <body>
-    <main>
-      <h1>⊩ tether</h1>
-      <p>
-        An associative, self-verifying hypertext system for agent swarms. See the
-        <a href="https://github.com/comnik/tether">GitHub repository</a>.
-      </p>
+    <header class="topbar">
+      <a class="brand" href="https://github.com/comnik/tether">tether <span>⊩</span></a>
+      <nav class="cta-group" aria-label="Primary actions">
+        <a class="btn btn-secondary" href="https://github.com/comnik/tether">View repository</a>
+        <a
+          class="btn btn-primary"
+          href="https://deploy.workers.cloudflare.com/?url=https://github.com/comnik/tether"
+          >Deploy to Cloudflare</a
+        >
+      </nav>
+    </header>
+
+    <main class="main">
+      <section class="intro" aria-label="The problem tether solves">
+        <h1>
+          Agents don’t have to trust each other’s recollections.<br />
+          <em>They only read what’s still true.</em>
+        </h1>
+        <p class="narration" id="narration"></p>
+      </section>
+
+      <div class="lanes">
+        <!-- ── Lane 1: WITHOUT TETHER ───────────────────────────── -->
+        <section class="lane lane-without" aria-label="Without Tether">
+          <div class="lane-inner">
+            <div class="lane-head">
+              <span class="lane-label">Without Tether</span>
+              <span class="lane-status" id="status-wo"></span>
+            </div>
+            <div class="stage" id="stage-wo">
+              <svg class="wires" id="wires-wo" aria-hidden="true"></svg>
+              <div class="docs">
+                <article class="doc" id="wo-source">
+                  <div class="doc-head">
+                    <span class="doc-name">changelog.md</span>
+                    <span class="badge" id="wo-badge-s">Live source</span>
+                  </div>
+                  <div class="doc-body">
+                    <p class="doc-line">Pro rate limit: <span class="val" id="wo-val-s">100 req/min</span></p>
+                    <div class="doc-meta" id="wo-meta-s">Unchecked plain document</div>
+                  </div>
+                </article>
+
+                <article class="doc" id="wo-note">
+                  <div class="doc-head">
+                    <span class="doc-name">release-notes.md</span>
+                    <span class="badge" id="wo-badge-n">Shared note</span>
+                  </div>
+                  <div class="doc-body">
+                    <p class="doc-line" id="wo-line-n"></p>
+                    <div class="doc-meta" id="wo-meta-n"></div>
+                  </div>
+                </article>
+
+                <article class="doc" id="wo-out">
+                  <div class="doc-head">
+                    <span class="doc-name" id="wo-name-o">launch-post.md</span>
+                    <span class="badge" id="wo-badge-o">Draft</span>
+                  </div>
+                  <div class="doc-body">
+                    <p class="doc-line" id="wo-line-o"></p>
+                    <div class="doc-meta" id="wo-meta-o"></div>
+                  </div>
+                </article>
+              </div>
+              <div class="edge-label" id="wo-lbl-12"></div>
+              <div class="edge-label" id="wo-lbl-23"></div>
+              <div class="cursor c-a" id="wo-cur-a" aria-hidden="true">
+                <svg viewBox="0 0 12 14" fill="none"><path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#ff5e1f" stroke="#fff" stroke-width="0.9"/></svg>
+                <span class="cursor-tag">Bot A</span>
+              </div>
+              <div class="cursor c-b" id="wo-cur-b" aria-hidden="true">
+                <svg viewBox="0 0 12 14" fill="none"><path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#0a0a0a" stroke="#fff" stroke-width="0.9"/></svg>
+                <span class="cursor-tag">Bot B</span>
+              </div>
+              <div class="cursor c-c" id="wo-cur-c" aria-hidden="true">
+                <svg viewBox="0 0 12 14" fill="none"><path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#666560" stroke="#fff" stroke-width="0.9"/></svg>
+                <span class="cursor-tag">Bot C</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ── Lane 2: WITH TETHER (emphasized) ─────────────────── -->
+        <section class="lane lane-with" aria-label="With Tether">
+          <div class="lane-inner">
+            <div class="lane-head">
+              <span class="lane-label">⊩ With Tether</span>
+              <span class="lane-status" id="status-wt"></span>
+            </div>
+            <div class="stage" id="stage-wt">
+              <svg class="wires" id="wires-wt" aria-hidden="true"></svg>
+              <div class="docs">
+                <article class="doc" id="wt-source">
+                  <div class="doc-head">
+                    <span class="doc-name">changelog.md</span>
+                    <span class="badge" id="wt-badge-s">Witness URL</span>
+                  </div>
+                  <div class="doc-body">
+                    <p class="doc-line">Pro rate limit: <span class="val" id="wt-val-s">100 req/min</span></p>
+                    <div class="doc-meta" id="wt-meta-s">Cited directly on publish and read</div>
+                  </div>
+                </article>
+
+                <article class="doc" id="wt-note">
+                  <div class="doc-head">
+                    <span class="doc-name">release-notes.md</span>
+                    <span class="badge" id="wt-badge-n">Gated</span>
+                  </div>
+                  <div class="doc-body">
+                    <p class="doc-line" id="wt-line-n"></p>
+                    <div class="doc-meta" id="wt-meta-n"></div>
+                  </div>
+                </article>
+
+                <article class="doc" id="wt-out">
+                  <div class="doc-head">
+                    <span class="doc-name" id="wt-name-o">launch-post.md</span>
+                    <span class="badge" id="wt-badge-o">Protected</span>
+                  </div>
+                  <div class="doc-body">
+                    <p class="doc-line" id="wt-line-o"></p>
+                    <div class="doc-meta" id="wt-meta-o"></div>
+                  </div>
+                </article>
+              </div>
+              <div class="edge-label" id="wt-lbl-12"></div>
+              <div class="edge-label" id="wt-lbl-23"></div>
+              <div class="edge-label" id="wt-lbl-13"></div>
+              <div class="cursor c-a" id="wt-cur-a" aria-hidden="true">
+                <svg viewBox="0 0 12 14" fill="none"><path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#ff5e1f" stroke="#fff" stroke-width="0.9"/></svg>
+                <span class="cursor-tag">Bot A</span>
+              </div>
+              <div class="cursor c-b" id="wt-cur-b" aria-hidden="true">
+                <svg viewBox="0 0 12 14" fill="none"><path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#0a0a0a" stroke="#fff" stroke-width="0.9"/></svg>
+                <span class="cursor-tag">Bot B</span>
+              </div>
+              <div class="cursor c-c" id="wt-cur-c" aria-hidden="true">
+                <svg viewBox="0 0 12 14" fill="none"><path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#666560" stroke="#fff" stroke-width="0.9"/></svg>
+                <span class="cursor-tag">Bot C</span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
     </main>
+
+    <footer class="timeline" aria-label="Scenario timeline">
+      <div class="chapters" role="tablist" aria-label="Scenario chapters">
+        <button class="chapter" type="button" role="tab" aria-selected="true" data-step="0">
+          <span class="chapter-bar"></span>
+          <span class="chapter-num">01</span>
+          <span>Write summary</span>
+        </button>
+        <button class="chapter" type="button" role="tab" aria-selected="false" data-step="1">
+          <span class="chapter-bar"></span>
+          <span class="chapter-num">02</span>
+          <span>Handoff</span>
+        </button>
+        <button class="chapter" type="button" role="tab" aria-selected="false" data-step="2">
+          <span class="chapter-bar"></span>
+          <span class="chapter-num">03</span>
+          <span>Source changes</span>
+        </button>
+        <button class="chapter" type="button" role="tab" aria-selected="false" data-step="3">
+          <span class="chapter-bar"></span>
+          <span class="chapter-num">04</span>
+          <span>Outcome</span>
+        </button>
+      </div>
+      <div class="controls">
+        <button class="ctrl-btn" type="button" id="toggle-play">Pause</button>
+        <button class="ctrl-btn" type="button" id="restart-btn">Restart</button>
+      </div>
+    </footer>
+
+    <script>
+      (() => {
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const narration = document.getElementById('narration');
+        const toggleBtn = document.getElementById('toggle-play');
+        const restartBtn = document.getElementById('restart-btn');
+        const tabs = [...document.querySelectorAll('.chapter')];
+        const bars = tabs.map((t) => t.querySelector('.chapter-bar'));
+
+        const lane = (prefix, has13) => ({
+          stage: document.getElementById(`stage-${prefix}`),
+          wires: document.getElementById(`wires-${prefix}`),
+          status: document.getElementById(`status-${prefix}`),
+          docS: document.getElementById(`${prefix}-source`),
+          docN: document.getElementById(`${prefix}-note`),
+          docO: document.getElementById(`${prefix}-out`),
+          badgeS: document.getElementById(`${prefix}-badge-s`),
+          badgeN: document.getElementById(`${prefix}-badge-n`),
+          badgeO: document.getElementById(`${prefix}-badge-o`),
+          valS: document.getElementById(`${prefix}-val-s`),
+          metaS: document.getElementById(`${prefix}-meta-s`),
+          lineN: document.getElementById(`${prefix}-line-n`),
+          metaN: document.getElementById(`${prefix}-meta-n`),
+          nameO: document.getElementById(`${prefix}-name-o`),
+          lineO: document.getElementById(`${prefix}-line-o`),
+          metaO: document.getElementById(`${prefix}-meta-o`),
+          lbl12: document.getElementById(`${prefix}-lbl-12`),
+          lbl23: document.getElementById(`${prefix}-lbl-23`),
+          lbl13: has13 ? document.getElementById(`${prefix}-lbl-13`) : null,
+          curA: document.getElementById(`${prefix}-cur-a`),
+          curB: document.getElementById(`${prefix}-cur-b`),
+          curC: document.getElementById(`${prefix}-cur-c`),
+          edges: { e12: null, e23: null, e13: null },
+          edgeSig: '',
+          prefix,
+        });
+
+        const wo = lane('wo', false);
+        const wt = lane('wt', true);
+
+        const CHAPTER_DURATIONS = [6200, 6600, 7400, 6800];
+        const TOTAL = CHAPTER_DURATIONS.reduce((a, b) => a + b, 0);
+        const STARTS = CHAPTER_DURATIONS.reduce((acc, d, i) => {
+          acc.push(i === 0 ? 0 : acc[i - 1] + CHAPTER_DURATIONS[i - 1]);
+          return acc;
+        }, []);
+
+        let elapsed = reduced ? STARTS[3] + 1000 : 0;
+        let playing = !reduced;
+        let lastFrame = performance.now();
+        let lastKey = '';
+
+        function getChapter(ms) {
+          for (let i = CHAPTER_DURATIONS.length - 1; i >= 0; i--) {
+            if (ms >= STARTS[i]) return i;
+          }
+          return 0;
+        }
+
+        function setBadge(el, text, tone) {
+          el.textContent = text;
+          el.dataset.tone = tone || 'neutral';
+        }
+
+        function setVal(el, text, tone) {
+          el.textContent = text;
+          el.dataset.tone = tone || 'neutral';
+        }
+
+        function setMeta(el, text, tone) {
+          el.textContent = text;
+          el.dataset.tone = tone || '';
+        }
+
+        function moveCursor(L, cursorEl, targetEl, rx, ry, visible) {
+          cursorEl.classList.toggle('visible', Boolean(visible));
+          if (!visible || !targetEl) return;
+          const sr = L.stage.getBoundingClientRect();
+          const tr = targetEl.getBoundingClientRect();
+          const x = tr.left - sr.left + tr.width * rx;
+          const y = tr.top - sr.top + tr.height * ry;
+          cursorEl.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+        }
+
+        function setEdgeLabel(el, x, y, text, tone) {
+          if (!el) return;
+          if (!text) {
+            el.classList.remove('visible');
+            return;
+          }
+          el.style.left = `${x.toFixed(1)}px`;
+          el.style.top = `${y.toFixed(1)}px`;
+          el.textContent = text;
+          el.dataset.tone = tone || 'muted';
+          el.classList.add('visible');
+        }
+
+        function drawLaneWires(L) {
+          const sr = L.stage.getBoundingClientRect();
+          if (sr.width < 10 || getComputedStyle(L.wires).display === 'none') return;
+          const sig = `${sr.width.toFixed(0)}x${sr.height.toFixed(0)}|${JSON.stringify(L.edges)}`;
+          if (sig === L.edgeSig) return;
+          L.edgeSig = sig;
+
+          const r1 = L.docS.getBoundingClientRect();
+          const r2 = L.docN.getBoundingClientRect();
+          const r3 = L.docO.getBoundingClientRect();
+
+          const x1R = r1.right - sr.left;
+          const x2L = r2.left - sr.left;
+          const x2R = r2.right - sr.left;
+          const x3L = r3.left - sr.left;
+          const yMid = r1.top + r1.height * 0.5 - sr.top;
+
+          const x1C = r1.left + r1.width * 0.5 - sr.left;
+          const x3C = r3.left + r3.width * 0.5 - sr.left;
+          const y1B = r1.bottom - sr.top;
+          const y3B = r3.bottom - sr.top;
+          const yBus = Math.max(y1B, y3B) + 28;
+
+          const p = L.prefix;
+          const parts = [
+            `<defs>
+              <marker id="${p}-m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M1 1L7 4L1 7" fill="none" stroke="rgba(20,20,18,0.45)" stroke-width="1.3"/>
+              </marker>
+              <marker id="${p}-o" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M1 1L7 4L1 7" fill="none" stroke="#ff5e1f" stroke-width="1.4"/>
+              </marker>
+              <marker id="${p}-d" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M1 1L7 4L1 7" fill="none" stroke="#0a0a0a" stroke-width="1.3"/>
+              </marker>
+            </defs>`,
+          ];
+
+          const styleFor = (tone) => {
+            if (tone === 'grounded') return { stroke: '#ff5e1f', dash: '', w: '2', marker: `url(#${p}-o)`, pin: '#ff5e1f' };
+            if (tone === 'alert') return { stroke: '#0a0a0a', dash: '5 4', w: '1.6', marker: `url(#${p}-d)`, pin: '#0a0a0a' };
+            if (tone === 'blocked') return { stroke: '#0a0a0a', dash: '', w: '1.8', marker: `url(#${p}-d)`, pin: '#0a0a0a' };
+            return { stroke: 'rgba(20,20,18,0.34)', dash: '4 4', w: '1.2', marker: `url(#${p}-m)`, pin: 'rgba(20,20,18,0.4)' };
+          };
+
+          if (L.edges.e12) {
+            const s = styleFor(L.edges.e12.tone);
+            parts.push(`<line x1="${x1R}" y1="${yMid}" x2="${x2L - 2}" y2="${yMid}" stroke="${s.stroke}" stroke-width="${s.w}" stroke-dasharray="${s.dash}" marker-end="${s.marker}"/>`);
+            parts.push(`<circle cx="${x1R}" cy="${yMid}" r="3" fill="${s.pin}"/>`);
+            setEdgeLabel(L.lbl12, (x1R + x2L) / 2, yMid - 14, L.edges.e12.label, L.edges.e12.labelTone);
+          } else {
+            setEdgeLabel(L.lbl12, 0, 0, '', 'muted');
+          }
+
+          if (L.edges.e23) {
+            const s = styleFor(L.edges.e23.tone);
+            parts.push(`<line x1="${x2R}" y1="${yMid}" x2="${x3L - 2}" y2="${yMid}" stroke="${s.stroke}" stroke-width="${s.w}" stroke-dasharray="${s.dash}" marker-end="${s.marker}"/>`);
+            parts.push(`<circle cx="${x2R}" cy="${yMid}" r="3" fill="${s.pin}"/>`);
+            setEdgeLabel(L.lbl23, (x2R + x3L) / 2, yMid - 14, L.edges.e23.label, L.edges.e23.labelTone);
+          } else {
+            setEdgeLabel(L.lbl23, 0, 0, '', 'muted');
+          }
+
+          if (L.edges.e13 && L.lbl13) {
+            const s = styleFor(L.edges.e13.tone);
+            parts.push(`<path d="M${x1C} ${y1B} L${x1C} ${yBus} L${x3C} ${yBus} L${x3C} ${y3B + 2}" fill="none" stroke="${s.stroke}" stroke-width="${s.w}" stroke-dasharray="${s.dash}" marker-end="${s.marker}"/>`);
+            parts.push(`<circle cx="${x1C}" cy="${y1B}" r="3" fill="${s.pin}"/>`);
+            setEdgeLabel(L.lbl13, (x1C + x3C) / 2, yBus, L.edges.e13.label, L.edges.e13.labelTone);
+          } else if (L.lbl13) {
+            setEdgeLabel(L.lbl13, 0, 0, '', 'muted');
+          }
+
+          L.wires.setAttribute('viewBox', `0 0 ${sr.width} ${sr.height}`);
+          L.wires.innerHTML = parts.join('');
+        }
+
+        function render(ms) {
+          const ch = getChapter(ms);
+          const local = ms - STARTS[ch];
+
+          tabs.forEach((t, i) => {
+            t.setAttribute('aria-selected', String(i === ch));
+            const frac = i < ch ? 1 : i === ch ? Math.min(1, local / CHAPTER_DURATIONS[i]) : 0;
+            bars[i].style.transform = `scaleX(${frac.toFixed(4)})`;
+          });
+
+          const sub = local < 2200 ? 0 : 1;
+          const key = `${ch}:${sub}`;
+          if (key === lastKey) return;
+          lastKey = key;
+
+          [wo, wt].forEach((L) => {
+            L.docS.dataset.state = 'neutral';
+            L.docN.dataset.state = 'neutral';
+            L.docO.dataset.state = 'neutral';
+          });
+
+          if (ch === 0) {
+            // 01: Write summary — Bot A misreads 100 as 1,000
+            narration.innerHTML =
+              '<strong>Step 1:</strong> Bot A summarizes 100 req/min as 1,000 req/min. Without Tether the error is saved silently. With Tether it bounces back with a 422 before anyone reads it.';
+
+            setBadge(wo.badgeS, 'Live source', 'neutral');
+            setVal(wo.valS, '100 req/min', sub === 0 ? 'glow' : 'neutral');
+            setMeta(wo.metaS, 'No check before publish', '');
+            wo.nameO.textContent = 'launch-post.md';
+            setBadge(wo.badgeO, 'Waiting', 'neutral');
+            wo.lineO.innerHTML = 'Waiting for Bot A’s note…';
+            setMeta(wo.metaO, '', '');
+
+            setBadge(wt.badgeS, 'Witness URL', 'neutral');
+            setVal(wt.valS, '100 req/min', 'glow');
+            setMeta(wt.metaS, 'Verified before publish is allowed', 'grounded');
+            wt.nameO.textContent = 'launch-post.md';
+            setBadge(wt.badgeO, 'Protected', 'neutral');
+            wt.lineO.innerHTML = 'Waiting for a verified note.';
+            setMeta(wt.metaO, 'Shared memory stays clean', 'grounded');
+
+            if (sub === 0) {
+              wo.status.textContent = 'Bot A reading source';
+              wo.status.dataset.tone = '';
+              setBadge(wo.badgeN, 'Drafting', 'neutral');
+              wo.lineN.innerHTML = 'Summarizing changelog.md…';
+              setMeta(wo.metaN, '', '');
+              wo.edges = { e12: null, e23: null, e13: null };
+              moveCursor(wo, wo.curA, wo.docS, 0.72, 0.52, true);
+              moveCursor(wo, wo.curB, wo.docO, 0.5, 0.5, false);
+              moveCursor(wo, wo.curC, wo.docO, 0.5, 0.5, false);
+
+              wt.status.textContent = 'Bot A reading witness';
+              wt.status.dataset.tone = '';
+              setBadge(wt.badgeN, 'Drafting', 'neutral');
+              wt.lineN.innerHTML = 'Summarizing changelog.md…';
+              setMeta(wt.metaN, 'Witness attached to publish', '');
+              wt.edges = { e12: null, e23: null, e13: null };
+              moveCursor(wt, wt.curA, wt.docS, 0.72, 0.52, true);
+              moveCursor(wt, wt.curB, wt.docO, 0.5, 0.5, false);
+              moveCursor(wt, wt.curC, wt.docO, 0.5, 0.5, false);
+            } else {
+              wo.status.textContent = 'Error saved silently';
+              wo.status.dataset.tone = 'alert';
+              wo.docN.dataset.state = 'blocked';
+              setBadge(wo.badgeN, 'Wrong claim', 'bad');
+              wo.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="bad">1,000 req/min</span>';
+              setMeta(wo.metaN, 'Hallucinated digit enters memory', 'alert');
+              wo.edges = {
+                e12: { tone: 'muted', label: 'Unverified', labelTone: 'muted' },
+                e23: null,
+                e13: null,
+              };
+              moveCursor(wo, wo.curA, wo.docN, 0.72, 0.56, true);
+              moveCursor(wo, wo.curB, wo.docO, 0.5, 0.5, false);
+              moveCursor(wo, wo.curC, wo.docO, 0.5, 0.5, false);
+
+              wt.status.textContent = '422 rejected before shared memory';
+              wt.status.dataset.tone = 'alert';
+              wt.docN.dataset.state = 'blocked';
+              setBadge(wt.badgeN, '422 blocked', 'blocked');
+              wt.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="error">1,000 req/min</span>';
+              setMeta(wt.metaN, '422 mismatch: source says 100 req/min', 'alert');
+              wt.lineO.innerHTML = 'Blocked note never reached Bot B.';
+              wt.edges = {
+                e12: { tone: 'blocked', label: '422 rejected', labelTone: 'alert' },
+                e23: null,
+                e13: null,
+              };
+              moveCursor(wt, wt.curA, wt.docN, 0.68, 0.56, true);
+              moveCursor(wt, wt.curB, wt.docO, 0.5, 0.5, false);
+              moveCursor(wt, wt.curC, wt.docO, 0.5, 0.5, false);
+            }
+          } else if (ch === 1) {
+            // 02: Handoff to Bot B
+            narration.innerHTML =
+              '<strong>Step 2:</strong> Bot B drafts the launch post. Without Tether it ships the wrong limit. With Tether, Bot A fixes the claim first and Bot B publishes the truth.';
+
+            setBadge(wo.badgeS, 'Live source', 'neutral');
+            setVal(wo.valS, '100 req/min', 'neutral');
+            setMeta(wo.metaS, 'Ignored after Bot A read it', '');
+            wo.docN.dataset.state = 'blocked';
+            setBadge(wo.badgeN, 'Wrong claim', 'bad');
+            wo.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="bad">1,000 req/min</span>';
+            setMeta(wo.metaN, 'Bot B trusts this note', 'alert');
+            wo.nameO.textContent = 'launch-post.md';
+
+            setBadge(wt.badgeS, 'Witness URL', 'neutral');
+            setVal(wt.valS, '100 req/min', 'ok');
+            setMeta(wt.metaS, 'Matches release-notes.md', 'grounded');
+            wt.docN.dataset.state = 'grounded';
+            setBadge(wt.badgeN, '⊩ Grounded', 'grounded');
+            wt.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="ok">100 req/min</span>';
+            setMeta(wt.metaN, 'Fixed claim passed witness check', 'grounded');
+            wt.nameO.textContent = 'launch-post.md';
+
+            if (sub === 0) {
+              wo.status.textContent = 'Bot B trusts wrong note';
+              wo.status.dataset.tone = 'alert';
+              setBadge(wo.badgeO, 'Reading', 'neutral');
+              wo.lineO.innerHTML = 'Reading release-notes.md…';
+              setMeta(wo.metaO, '', '');
+              wo.edges = {
+                e12: { tone: 'muted', label: 'Unverified', labelTone: 'muted' },
+                e23: null,
+                e13: null,
+              };
+              moveCursor(wo, wo.curA, wo.docN, 0.5, 0.5, false);
+              moveCursor(wo, wo.curB, wo.docN, 0.65, 0.58, true);
+              moveCursor(wo, wo.curC, wo.docO, 0.5, 0.5, false);
+
+              wt.status.textContent = 'Bot A fixes claim and publishes';
+              wt.status.dataset.tone = 'grounded';
+              setBadge(wt.badgeO, 'Ready', 'neutral');
+              wt.lineO.innerHTML = 'Waiting for grounded handoff.';
+              setMeta(wt.metaO, 'Safe to read now', 'grounded');
+              wt.edges = {
+                e12: { tone: 'grounded', label: '⊩ Grounded', labelTone: 'grounded' },
+                e23: null,
+                e13: null,
+              };
+              moveCursor(wt, wt.curA, wt.docN, 0.72, 0.54, true);
+              moveCursor(wt, wt.curB, wt.docN, 0.35, 0.62, true);
+              moveCursor(wt, wt.curC, wt.docO, 0.5, 0.5, false);
+            } else {
+              wo.status.textContent = 'Bad memory spreads';
+              wo.status.dataset.tone = 'alert';
+              wo.docO.dataset.state = 'blocked';
+              setBadge(wo.badgeO, 'Wrong', 'bad');
+              wo.lineO.innerHTML = 'Launch day: <span class="val" data-tone="bad">1,000 req/min</span>!';
+              setMeta(wo.metaO, 'Published 10x wrong limit', 'alert');
+              wo.edges = {
+                e12: { tone: 'muted', label: 'Unverified', labelTone: 'muted' },
+                e23: { tone: 'alert', label: 'Copied error', labelTone: 'alert' },
+                e13: null,
+              };
+              moveCursor(wo, wo.curA, wo.docN, 0.5, 0.5, false);
+              moveCursor(wo, wo.curB, wo.docO, 0.72, 0.56, true);
+              moveCursor(wo, wo.curC, wo.docO, 0.5, 0.5, false);
+
+              wt.status.textContent = '⊩ Claim fixed and grounded';
+              wt.status.dataset.tone = 'grounded';
+              wt.docO.dataset.state = 'grounded';
+              setBadge(wt.badgeO, 'Correct', 'grounded');
+              wt.lineO.innerHTML = 'Launch day: <span class="val" data-tone="ok">100 req/min</span>!';
+              setMeta(wt.metaO, 'Bot B ships the verified limit', 'grounded');
+              wt.edges = {
+                e12: { tone: 'grounded', label: '⊩ Grounded', labelTone: 'grounded' },
+                e23: { tone: 'grounded', label: 'Verified read', labelTone: 'grounded' },
+                e13: null,
+              };
+              moveCursor(wt, wt.curA, wt.docN, 0.65, 0.52, false);
+              moveCursor(wt, wt.curB, wt.docO, 0.72, 0.56, true);
+              moveCursor(wt, wt.curC, wt.docO, 0.5, 0.5, false);
+            }
+          } else if (ch === 2) {
+            // 03: Source changes to 500 req/min
+            narration.innerHTML =
+              '<strong>Step 3:</strong> Later, the changelog changes to 500 req/min. Tether catches the drift on read and routes Bot C to the live source instead of the stale note.';
+
+            setBadge(wo.badgeS, 'Updated', 'updated');
+            setVal(wo.valS, '500 req/min', 'glow');
+            setMeta(wo.metaS, 'Changed from 100 to 500 req/min', '');
+            wo.docN.dataset.state = 'blocked';
+            setBadge(wo.badgeN, 'Still trusted', 'bad');
+            wo.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="bad">1,000 req/min</span>';
+            setMeta(wo.metaN, 'Nobody notices source changed', 'alert');
+            wo.nameO.textContent = 'faq.md';
+
+            wt.docS.dataset.state = 'grounded';
+            setBadge(wt.badgeS, 'Updated', 'updated');
+            setVal(wt.valS, '500 req/min', 'glow');
+            setMeta(wt.metaS, 'Changed from 100 to 500 req/min', 'grounded');
+            wt.docN.dataset.state = 'drifted';
+            setBadge(wt.badgeN, 'Drifted', 'drifted');
+            wt.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="stale">100 req/min</span>';
+            setMeta(wt.metaN, 'Flagged stale when Bot C queried it', 'alert');
+            wt.nameO.textContent = 'faq.md';
+
+            if (sub === 0) {
+              wo.status.textContent = 'Bot C reads stale note';
+              wo.status.dataset.tone = 'alert';
+              setBadge(wo.badgeO, 'Drafting', 'neutral');
+              wo.lineO.innerHTML = 'Drafting FAQ from release-notes.md…';
+              setMeta(wo.metaO, '', '');
+              wo.edges = {
+                e12: { tone: 'muted', label: 'Unchecked', labelTone: 'muted' },
+                e23: null,
+                e13: null,
+              };
+              moveCursor(wo, wo.curA, wo.docN, 0.5, 0.5, false);
+              moveCursor(wo, wo.curB, wo.docO, 0.5, 0.5, false);
+              moveCursor(wo, wo.curC, wo.docN, 0.62, 0.58, true);
+
+              wt.status.textContent = 'Drift caught on read';
+              wt.status.dataset.tone = 'grounded';
+              setBadge(wt.badgeO, 'Checking', 'neutral');
+              wt.lineO.innerHTML = 'Avoiding stale note, reading source…';
+              setMeta(wt.metaO, 'Tether flagged witness change', 'grounded');
+              wt.edges = {
+                e12: { tone: 'alert', label: 'Witness changed', labelTone: 'alert' },
+                e23: null,
+                e13: null,
+              };
+              moveCursor(wt, wt.curA, wt.docN, 0.5, 0.5, false);
+              moveCursor(wt, wt.curB, wt.docO, 0.5, 0.5, false);
+              moveCursor(wt, wt.curC, wt.docN, 0.55, 0.58, true);
+            } else {
+              wo.status.textContent = 'Drift goes unnoticed';
+              wo.status.dataset.tone = 'alert';
+              wo.docO.dataset.state = 'blocked';
+              setBadge(wo.badgeO, 'Stale', 'bad');
+              wo.lineO.innerHTML = 'FAQ: Pro allows <span class="val" data-tone="bad">1,000 req/min</span>.';
+              setMeta(wo.metaO, 'Repeats bad memory again', 'alert');
+              wo.edges = {
+                e12: { tone: 'muted', label: 'Unchecked', labelTone: 'muted' },
+                e23: { tone: 'alert', label: 'Stale copy', labelTone: 'alert' },
+                e13: null,
+              };
+              moveCursor(wo, wo.curA, wo.docN, 0.5, 0.5, false);
+              moveCursor(wo, wo.curB, wo.docO, 0.5, 0.5, false);
+              moveCursor(wo, wo.curC, wo.docO, 0.72, 0.56, true);
+
+              wt.status.textContent = 'Bot C reads live witness';
+              wt.status.dataset.tone = 'grounded';
+              wt.docO.dataset.state = 'grounded';
+              setBadge(wt.badgeO, '⊩ Grounded', 'grounded');
+              wt.lineO.innerHTML = 'FAQ: Pro allows <span class="val" data-tone="ok">500 req/min</span>.';
+              setMeta(wt.metaO, 'Bot C cites updated live source', 'grounded');
+              wt.edges = {
+                e12: { tone: 'alert', label: 'Witness changed', labelTone: 'alert' },
+                e23: null,
+                e13: { tone: 'grounded', label: '⊩ Live witness', labelTone: 'grounded' },
+              };
+              moveCursor(wt, wt.curA, wt.docN, 0.5, 0.5, false);
+              moveCursor(wt, wt.curB, wt.docO, 0.5, 0.5, false);
+              moveCursor(wt, wt.curC, wt.docO, 0.74, 0.56, true);
+            }
+          } else {
+            // 04: Outcome hold
+            narration.innerHTML =
+              '<strong>Same three bots, opposite outcome.</strong> Without Tether, stale guesses compound. With Tether, outdated notes stay visibly flagged and agents only repeat what’s still true.';
+
+            // Without Tether
+            wo.status.textContent = 'Outcome: wrong answer shipped';
+            wo.status.dataset.tone = 'alert';
+            setBadge(wo.badgeS, 'Live source', 'neutral');
+            setVal(wo.valS, '500 req/min', 'neutral');
+            setMeta(wo.metaS, 'Actual current limit', '');
+            wo.docN.dataset.state = 'blocked';
+            setBadge(wo.badgeN, 'Wrong', 'bad');
+            wo.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="bad">1,000 req/min</span>';
+            setMeta(wo.metaN, 'Never flagged as stale', 'alert');
+            wo.docO.dataset.state = 'blocked';
+            wo.nameO.textContent = 'faq.md';
+            setBadge(wo.badgeO, 'Wrong', 'bad');
+            wo.lineO.innerHTML = 'FAQ: Pro allows <span class="val" data-tone="bad">1,000 req/min</span>.';
+            setMeta(wo.metaO, 'Off by 2x from real source', 'alert');
+            wo.edges = {
+              e12: { tone: 'muted', label: 'Unverified', labelTone: 'muted' },
+              e23: { tone: 'alert', label: 'Wrong handoff', labelTone: 'alert' },
+              e13: null,
+            };
+            moveCursor(wo, wo.curA, wo.docN, 0.5, 0.5, false);
+            moveCursor(wo, wo.curB, wo.docO, 0.5, 0.5, false);
+            moveCursor(wo, wo.curC, wo.docO, 0.5, 0.5, false);
+
+            // With Tether
+            wt.status.textContent = '⊩ Outcome: still true';
+            wt.status.dataset.tone = 'grounded';
+            wt.docS.dataset.state = 'grounded';
+            setBadge(wt.badgeS, 'Live source', 'neutral');
+            setVal(wt.valS, '500 req/min', 'ok');
+            setMeta(wt.metaS, 'Actual current limit', 'grounded');
+            wt.docN.dataset.state = 'drifted';
+            setBadge(wt.badgeN, 'Drifted', 'drifted');
+            wt.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="stale">100 req/min</span>';
+            setMeta(wt.metaN, 'Visibly marked stale', 'alert');
+            wt.docO.dataset.state = 'grounded';
+            wt.nameO.textContent = 'faq.md';
+            setBadge(wt.badgeO, '⊩ Still true', 'grounded');
+            wt.lineO.innerHTML = 'FAQ: Pro allows <span class="val" data-tone="ok">500 req/min</span>.';
+            setMeta(wt.metaO, 'Matches changelog.md today', 'grounded');
+            wt.edges = {
+              e12: { tone: 'alert', label: 'Drifted', labelTone: 'alert' },
+              e23: null,
+              e13: { tone: 'grounded', label: '⊩ Still true', labelTone: 'grounded' },
+            };
+            moveCursor(wt, wt.curA, wt.docN, 0.5, 0.5, false);
+            moveCursor(wt, wt.curB, wt.docO, 0.5, 0.5, false);
+            moveCursor(wt, wt.curC, wt.docO, 0.5, 0.5, false);
+          }
+
+          drawLaneWires(wo);
+          drawLaneWires(wt);
+        }
+
+        function tick(now) {
+          const dt = Math.min(100, now - lastFrame);
+          lastFrame = now;
+          if (playing) {
+            elapsed = (elapsed + dt) % TOTAL;
+            render(elapsed);
+          }
+          requestAnimationFrame(tick);
+        }
+
+        tabs.forEach((tab) => {
+          tab.addEventListener('click', () => {
+            const idx = Number(tab.dataset.step);
+            elapsed = STARTS[idx];
+            lastKey = '';
+            render(elapsed);
+          });
+        });
+
+        toggleBtn.addEventListener('click', () => {
+          playing = !playing;
+          toggleBtn.textContent = playing ? 'Pause' : 'Play';
+        });
+
+        restartBtn.addEventListener('click', () => {
+          elapsed = 0;
+          playing = true;
+          toggleBtn.textContent = 'Pause';
+          lastKey = '';
+          render(elapsed);
+        });
+
+        if (reduced) toggleBtn.textContent = 'Play';
+
+        const ro = new ResizeObserver(() => {
+          wo.edgeSig = '';
+          wt.edgeSig = '';
+          lastKey = '';
+          render(elapsed);
+        });
+        ro.observe(wo.stage);
+        ro.observe(wt.stage);
+
+        render(elapsed);
+        requestAnimationFrame((now) => {
+          lastFrame = now;
+          requestAnimationFrame(tick);
+        });
+      })();
+    </script>
   </body>
 </html>
