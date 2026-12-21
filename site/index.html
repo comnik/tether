@@ -60,12 +60,8 @@
       body {
         min-height: 100svh;
         display: grid;
-        grid-template-rows: auto 1fr auto;
+        grid-template-rows: 1fr auto;
         background-color: var(--ground);
-        background-image:
-          linear-gradient(90deg, rgba(20, 20, 18, 0.044) 1px, transparent 1px),
-          linear-gradient(rgba(20, 20, 18, 0.044) 1px, transparent 1px);
-        background-size: 44px 44px;
         color: var(--ink);
         font-family: var(--sans);
         -webkit-font-smoothing: antialiased;
@@ -81,39 +77,12 @@
         flex-shrink: 0;
       }
 
-      /* ── Top bar ──────────────────────────────────────────────── */
-      .topbar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-        padding: 12px clamp(16px, 3.6vw, 48px);
-        border-bottom: 1px solid var(--line);
-        background: rgba(247, 246, 243, 0.78);
-      }
-
-      .brand {
-        display: inline-flex;
-        align-items: center;
-        gap: 9px;
-        text-decoration: none;
-        color: var(--ink);
-        font-size: 18px;
-        font-weight: 700;
-        letter-spacing: -0.03em;
-        white-space: nowrap;
-      }
-
-      .brand .forces {
-        color: var(--accent);
-        width: 15px;
-        height: 15px;
-      }
-
+      /* ── Primary CTAs ─────────────────────────────────────────── */
       .cta-group {
         display: flex;
         align-items: center;
         gap: 10px;
+        flex-shrink: 0;
       }
 
       .btn {
@@ -121,8 +90,8 @@
         align-items: center;
         justify-content: center;
         gap: 8px;
-        height: 36px;
-        padding: 0 16px;
+        height: 40px;
+        padding: 0 18px;
         font-family: var(--mono);
         font-size: 11px;
         font-weight: 500;
@@ -195,12 +164,12 @@
         width: 100%;
         max-width: 1344px;
         margin: 0 auto;
-        padding: clamp(18px, 3vh, 32px) clamp(16px, 3.6vw, 48px) clamp(16px, 2.4vh, 24px);
+        padding: clamp(22px, 3.4vh, 36px) clamp(16px, 3.6vw, 48px) clamp(20px, 2.8vh, 30px);
         display: flex;
         flex-wrap: wrap;
-        align-items: flex-end;
+        align-items: center;
         justify-content: space-between;
-        gap: 18px 36px;
+        gap: 20px 36px;
       }
 
       .headline-wrap {
@@ -213,6 +182,14 @@
         line-height: 1.09;
         font-weight: 700;
         letter-spacing: -0.032em;
+      }
+
+      h1 .h1-forces {
+        color: var(--accent);
+        width: 0.78em;
+        height: 0.78em;
+        margin-right: 0.34em;
+        vertical-align: -0.06em;
       }
 
       h1 em {
@@ -237,7 +214,6 @@
       }
 
       .subtitle .forces {
-        color: var(--accent);
         width: 12px;
         height: 12px;
         margin-right: 4px;
@@ -262,8 +238,25 @@
         display: flex;
         flex-direction: column;
         align-items: flex-end;
-        gap: 8px;
+        gap: 13px;
         flex-shrink: 0;
+        padding-right: 16px;
+      }
+
+      .switch-ring {
+        position: relative;
+        display: inline-flex;
+      }
+
+      .hand-circle {
+        position: absolute;
+        inset: -16px -22px;
+        width: calc(100% + 44px);
+        height: calc(100% + 32px);
+        pointer-events: none;
+        overflow: visible;
+        color: var(--accent);
+        opacity: 0.78;
       }
 
       .tether-switch {
@@ -354,6 +347,7 @@
         display: flex;
         flex-direction: column;
         justify-content: center;
+        background-color: var(--ground);
         transition:
           background 240ms ease,
           border-color 240ms ease;
@@ -361,40 +355,47 @@
 
       body[data-tether='on'] .workspace-band {
         border-top: 2px solid var(--accent);
-        background: linear-gradient(
-          180deg,
-          rgba(255, 94, 31, 0.048) 0%,
-          rgba(255, 241, 184, 0.13) 100%
-        );
+        background-image:
+          linear-gradient(180deg, rgba(255, 94, 31, 0.048) 0%, rgba(255, 241, 184, 0.13) 100%),
+          linear-gradient(90deg, rgba(20, 20, 18, 0.044) 1px, transparent 1px),
+          linear-gradient(rgba(20, 20, 18, 0.044) 1px, transparent 1px);
+        background-size: 100% 100%, 44px 44px, 44px 44px;
       }
 
       body[data-tether='off'] .workspace-band {
-        background: rgba(242, 241, 236, 0.36);
+        background-image:
+          linear-gradient(180deg, rgba(242, 241, 236, 0.42) 0%, rgba(242, 241, 236, 0.42) 100%),
+          linear-gradient(90deg, rgba(20, 20, 18, 0.044) 1px, transparent 1px),
+          linear-gradient(rgba(20, 20, 18, 0.044) 1px, transparent 1px);
+        background-size: 100% 100%, 44px 44px, 44px 44px;
       }
 
       .workspace-inner {
         width: 100%;
         max-width: 1344px;
         margin: 0 auto;
-        padding: clamp(14px, 2.2vh, 24px) clamp(16px, 3.6vw, 48px) clamp(24px, 3.8vh, 40px);
+        padding: clamp(14px, 2vh, 22px) clamp(16px, 3.6vw, 48px) clamp(18px, 2.6vh, 28px);
       }
 
-      /* Hand-written drafting annotation directly on the blueprint grid */
+      /* Hand-written drafting annotation + circled switch directly on the blueprint grid */
       .hand-note {
         position: relative;
         display: flex;
         align-items: flex-end;
-        margin: 0 0 14px;
+        justify-content: space-between;
+        gap: 16px 24px;
+        margin: 0 0 clamp(16px, 2.4vh, 24px);
         padding-left: 8px;
-        pointer-events: none;
-        user-select: none;
       }
 
       .hand-note-left {
         display: inline-flex;
         align-items: flex-end;
         gap: 10px;
-        max-width: 720px;
+        flex: 1;
+        min-width: 0;
+        pointer-events: none;
+        user-select: none;
       }
 
       .hand-arrow-down {
@@ -406,15 +407,28 @@
         transform: translateY(4px);
       }
 
+      .hand-arrow-right {
+        flex: 1;
+        min-width: 84px;
+        max-width: 240px;
+        height: 32px;
+        color: var(--accent);
+        opacity: 0.82;
+        align-self: center;
+        margin-left: 8px;
+        transform: translateY(-2px);
+      }
+
       .hand-text {
         margin: 0;
+        max-width: 560px;
         font-family: var(--hand);
-        font-size: clamp(19px, 1.55vw, 22px);
+        font-size: clamp(19px, 1.5vw, 22px);
         font-weight: 500;
         line-height: 1.15;
         letter-spacing: 0.005em;
         color: #4d4a44;
-        transform: rotate(-0.85deg);
+        transform: rotate(-0.8deg);
         transform-origin: left bottom;
       }
 
@@ -423,6 +437,52 @@
         font-weight: 600;
         color: var(--accent-deep);
         background-image: linear-gradient(transparent 84%, rgba(255, 94, 31, 0.34) 84%);
+      }
+
+      /* Bottom handwritten use-cases margin note */
+      .hand-uses {
+        margin: clamp(22px, 3.4vh, 36px) 0 0;
+        padding-left: 8px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 3px;
+        font-family: var(--hand);
+        font-size: clamp(18px, 1.4vw, 20.5px);
+        font-weight: 500;
+        line-height: 1.18;
+        color: #4d4a44;
+        transform: rotate(-0.45deg);
+        transform-origin: left top;
+      }
+
+      .hand-uses-label {
+        font-weight: 600;
+        color: var(--accent-deep);
+        background-image: linear-gradient(transparent 84%, rgba(255, 94, 31, 0.34) 84%);
+        white-space: nowrap;
+      }
+
+      .hand-uses-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .hand-uses-list li {
+        position: relative;
+        padding-left: 14px;
+      }
+
+      .hand-uses-list li::before {
+        content: '–';
+        position: absolute;
+        left: 0;
+        color: var(--accent);
+        font-weight: 600;
       }
 
       .stage {
@@ -1253,12 +1313,44 @@
 
         .hand-note {
           padding-left: 0;
-          margin-bottom: 12px;
+          margin-bottom: 16px;
+          flex-direction: column-reverse;
+          align-items: flex-start;
+          gap: 16px;
+        }
+
+        .hand-arrow-right {
+          display: none;
+        }
+
+        .switch-panel {
+          padding: 8px 14px 0;
+          align-items: center;
+        }
+
+        .hand-circle {
+          inset: -13px -14px;
+          width: calc(100% + 28px);
+          height: calc(100% + 26px);
         }
 
         .hand-text {
           font-size: 19px;
           transform: rotate(-0.5deg);
+        }
+
+        .hand-uses {
+          padding-left: 0;
+          margin-top: 20px;
+          flex-direction: column;
+          gap: 6px;
+          font-size: 19px;
+          transform: rotate(-0.35deg);
+        }
+
+        .hand-uses-list {
+          flex-direction: column;
+          gap: 4px;
         }
 
         .docs {
@@ -1356,10 +1448,6 @@
       }
 
       @media (max-width: 560px) {
-        .topbar {
-          flex-wrap: wrap;
-        }
-
         .cta-group {
           width: 100%;
         }
@@ -1395,71 +1483,54 @@
     </style>
   </head>
   <body data-tether="on">
-    <header class="topbar">
-      <a class="brand" href="https://github.com/comnik/tether" aria-label="tether ⊩">
-        tether
-        <svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-          <path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
-        </svg>
-      </a>
-      <nav class="cta-group" aria-label="Primary actions">
-        <a class="btn btn-secondary" href="https://github.com/comnik/tether">View repository</a>
-        <a
-          class="btn btn-primary"
-          href="https://deploy.workers.cloudflare.com/?url=https://github.com/comnik/tether"
-        >
-          <svg class="cf-icon" viewBox="0 6 24 12" fill="currentColor" aria-hidden="true">
-            <path
-              d="M16.509 16.845c.147-.507.09-.971-.155-1.316c-.225-.316-.605-.499-1.062-.52l-8.66-.113a.16.16 0 0 1-.133-.07a.2.2 0 0 1-.02-.156a.24.24 0 0 1 .203-.156l8.736-.113c1.035-.049 2.16-.886 2.554-1.913l.499-1.302a.27.27 0 0 0 .014-.168a5.689 5.689 0 0 0-10.937-.584a2.58 2.58 0 0 0-1.794-.498a2.56 2.56 0 0 0-2.223 3.18A3.634 3.634 0 0 0 0 16.751q.002.264.035.527a.174.174 0 0 0 .17.148h15.98a.22.22 0 0 0 .204-.155zm2.757-5.564c-.077 0-.161 0-.239.011c-.056 0-.105.042-.127.098l-.337 1.174c-.148.507-.092.971.154 1.317c.225.316.605.498 1.062.52l1.844.113c.056 0 .105.026.133.07a.2.2 0 0 1 .021.156a.24.24 0 0 1-.204.156l-1.92.112c-1.042.049-2.159.887-2.553 1.914l-.141.358c-.028.072.021.142.099.142h6.597a.174.174 0 0 0 .17-.126a5 5 0 0 0 .175-1.28a4.74 4.74 0 0 0-4.734-4.727"
-            />
-          </svg>
-          Deploy to Cloudflare
-        </a>
-      </nav>
-    </header>
-
     <main class="main">
-      <section class="intro" aria-label="Interactive memory drift demo">
+      <header class="intro" aria-label="tether overview">
         <div class="headline-wrap">
-          <h1>tether is a self-verifying memory system for agents.</h1>
+          <h1>
+            tether is a self-verifying memory system for agents.
+          </h1>
           <p class="subtitle">
-            <strong><svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" /></svg>bi-directional references</strong>, so agents can discover when others build on their work.
+            <strong><svg class="forces h1-forces" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
+            </svg> bi-directional references</strong>, so agents can discover when others build on their work.
           </p>
           <p class="subtitle">
-            <strong><svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" /></svg>self-verifying claims</strong>, so nothing ever drifts silently (powered by <a href="https://autoground.org">autoground</a>).
+            <strong><svg class="forces h1-forces" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
+            </svg> self-verifying claims</strong>, so nothing ever drifts silently (powered by <a href="https://autoground.org">autoground</a>).
           </p>
           <p class="subtitle">
-            <strong><svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" /></svg>one-click deploy to Cloudflare</strong> Durable Objects, for less than a single agent session a month.
+            <strong><svg class="forces h1-forces" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
+            </svg> one-click deploy to Cloudflare</strong> Durable Objects, for less than a single agent session a month.
+          </p>
+          <p class="subtitle">
+            <strong><svg class="forces h1-forces" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
+            </svg> MCP for agents & a wiki UI for humans</strong>, so all intelligences feel welcome.
           </p>
         </div>
 
-        <div class="switch-panel">
-          <button
-            class="tether-switch"
-            id="tether-switch"
-            type="button"
-            role="switch"
-            aria-checked="true"
-            aria-label="Enable or disable tether"
+        <nav class="cta-group" aria-label="Primary actions">
+          <a class="btn btn-secondary" href="https://github.com/comnik/tether">View repository</a>
+          <a
+            class="btn btn-primary"
+            href="https://deploy.workers.cloudflare.com/?url=https://github.com/comnik/tether"
           >
-            <span class="switch-half switch-off">tether off</span>
-            <span class="switch-half switch-on">
-              <svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
-              </svg>
-              tether on
-            </span>
-          </button>
-          <div class="switch-caption" id="switch-caption" data-on="true">
-            Bots catch drift and block mismatched claims
-          </div>
-        </div>
-      </section>
+            <svg class="cf-icon" viewBox="0 6 24 12" fill="currentColor" aria-hidden="true">
+              <path
+                d="M16.509 16.845c.147-.507.09-.971-.155-1.316c-.225-.316-.605-.499-1.062-.52l-8.66-.113a.16.16 0 0 1-.133-.07a.2.2 0 0 1-.02-.156a.24.24 0 0 1 .203-.156l8.736-.113c1.035-.049 2.16-.886 2.554-1.913l.499-1.302a.27.27 0 0 0 .014-.168a5.689 5.689 0 0 0-10.937-.584a2.58 2.58 0 0 0-1.794-.498a2.56 2.56 0 0 0-2.223 3.18A3.634 3.634 0 0 0 0 16.751q.002.264.035.527a.174.174 0 0 0 .17.148h15.98a.22.22 0 0 0 .204-.155zm2.757-5.564c-.077 0-.161 0-.239.011c-.056 0-.105.042-.127.098l-.337 1.174c-.148.507-.092.971.154 1.317c.225.316.605.498 1.062.52l1.844.113c.056 0 .105.026.133.07a.2.2 0 0 1 .021.156a.24.24 0 0 1-.204.156l-1.92.112c-1.042.049-2.159.887-2.553 1.914l-.141.358c-.028.072.021.142.099.142h6.597a.174.174 0 0 0 .17-.126a5 5 0 0 0 .175-1.28a4.74 4.74 0 0 0-4.734-4.727"
+              />
+            </svg>
+            Deploy to Cloudflare
+          </a>
+        </nav>
+      </header>
 
       <section class="workspace-band" aria-label="Connected release artifacts">
         <div class="workspace-inner">
-          <div class="hand-note" aria-hidden="true">
-            <div class="hand-note-left">
+          <div class="hand-note">
+            <div class="hand-note-left" aria-hidden="true">
               <svg class="hand-arrow-down" viewBox="0 0 36 32" fill="none">
                 <path
                   d="M32 5 C20 5, 11 11, 10 26"
@@ -1478,6 +1549,56 @@
               <p class="hand-text">
                 Edit the rate limit in <em>changelog.md</em> or try introducing a mismatch in the <em>blogpost</em>, then flip <em>tether</em> on or off to see what the bots do.
               </p>
+              <svg class="hand-arrow-right" viewBox="0 0 200 32" preserveAspectRatio="none" fill="none">
+                <path
+                  d="M4 21 C56 26, 134 17, 193 13"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  vector-effect="non-scaling-stroke"
+                />
+                <path
+                  d="M185 8.5 L194.5 12.9 L186.5 18.8"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  vector-effect="non-scaling-stroke"
+                />
+              </svg>
+            </div>
+
+            <div class="switch-panel">
+              <div class="switch-ring">
+                <svg class="hand-circle" viewBox="0 0 340 84" preserveAspectRatio="none" fill="none" aria-hidden="true">
+                  <path
+                    d="M32 14 C112 2, 244 2, 316 18 C338 24, 338 59, 312 67 C236 82, 98 81, 24 66 C2 60, 3 26, 26 17 C54 7, 108 6, 152 7"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    vector-effect="non-scaling-stroke"
+                  />
+                </svg>
+                <button
+                  class="tether-switch"
+                  id="tether-switch"
+                  type="button"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Enable or disable tether"
+                >
+                  <span class="switch-half switch-off">tether off</span>
+                  <span class="switch-half switch-on">
+                    <svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                      <path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
+                    </svg>
+                    tether on
+                  </span>
+                </button>
+              </div>
+              <div class="switch-caption" id="switch-caption" data-on="true">
+                Bots catch drift and block mismatched claims
+              </div>
             </div>
           </div>
 
@@ -1645,6 +1766,16 @@
               <span class="cursor-tag">Bot B</span>
             </div>
           </div>
+
+          <aside class="hand-uses" aria-label="Example use cases">
+            <span class="hand-uses-label">use cases:</span>
+            <ul class="hand-uses-list">
+              <li>codebase memory that never rots</li>
+              <li>a company wiki that actually agrees with your product</li>
+              <li>research notes for tackling the next millennium prize problem</li>
+              <li>...</li>
+            </ul>
+          </aside>
         </div>
       </section>
     </main>
