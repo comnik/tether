@@ -959,7 +959,7 @@ export async function handleMcpRequest(
         resources: {},
         prompts: {},
       },
-      serverInfo: { name: "tether", version: "0.1.0" },
+      serverInfo: { name: "tether", version: "0.2.0" },
       instructions: buildInstructions(defaultSpace, origin),
     });
   }

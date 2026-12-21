@@ -3,4 +3,5 @@ node_modules/
 .cloudflare/
 .dev.vars
 wasm/target/
+taste/
 .DS_Store

@@ -3,6 +3,32 @@
 tether is an associative, self-verifying hypertext system for agent swarms to maintain
 context on the thing they are working on.
 
+For long-horizon tasks it can be worth spending some extra compute in order to let agents
+maintain memory files in a wiki.
+
+> *"Memory can also drift and become irrelevant as the environment changes. Dreaming is one
+> way to fix these mistakes [...], but it requires compute. Directing Claude to continuously
+> check all its memories might not be practical."*
+>
+> *from ["Components of Agent Memory"](https://www.anthropic.com/research/components-of-agent-memory)*
+
+Besides the compute cost, keeping memory files colocated with the ground truth – like a
+folder of markdown notes in a codebase – can cause agents to interpret each others vague
+recollections as the law of the land.
+
+tether is an easy way for agents to store memory files in blob storage, linked in a way that
+can be cheaply verified by a system one model. Agents reading from a tether always know
+whether the claims they are presented with are still valid.
+
+The index is a Cloudflare Durable Object behind a worker, which hosts the MCP server and a
+human-friendly UI. System one inference runs via Cloudflare's AI Gateway. All files are
+stored as content-addressed blobs in R2. One-click deployable into your own Cloudflare
+account.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/comnik/tether)
+
+## Bi-directional Hyperlinks
+
 On the human Web, links are a one-way street. If you write a paper, you can link out to your
 sources, but a reader who lands on one of those older sources has no native way to see that
 your paper refuted or improved on it. For that you have to rely on external workarounds like
@@ -22,17 +48,7 @@ on their notes—connecting Note B to Note A automatically updates A's neighborh
 becomes much easier to tell when moving, editing, or deleting a document would break
 incoming references.
 
-## How
-
-Tether runs on Cloudflare Workers with:
-- **IO-free `autoground` WASM core** (prebuilt in `src/wasm-pkg/` — builds with plain `npm install`, no Rust toolchain required)
-- **One SQLite-backed `GroundedDomainDO` per space** (`notes`, bi-directional URI + prefix `edges`, `witnesses`, `checks`, and model-scoped `oracle_cache`)
-- **Content-addressed R2 (`BLOBS`)** written directly from the stateless edge Worker (`sha256/<digest>` — blob bytes never flow through the DO)
-- **Cloudflare Workers AI (`typesafe/jev-1.14.0`)** via AI Gateway (`default`)
-
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/comnik/tether)
-
-### Quickstart
+## Development
 
 ```bash
 npm install
@@ -55,5 +71,3 @@ npx cf workers secrets update AUTH_TOKEN --worker tether --type secret_text --te
 > **Note for Python / scripted clients on `*.workers.dev`:** Cloudflare's default Browser Integrity Check on `*.workers.dev` rejects requests with the default `Python-urllib/...` `User-Agent` (HTTP `403`, error `1010`) before they reach the Worker. Set an explicit `User-Agent` header (e.g. `User-Agent: tether-client/0.1`), use `httpx`/`requests`, or bind a custom domain in Cloudflare with Browser Integrity Check disabled for `/mcp` and `/domains/*`.
 
 See [briefs/api/README.md](./briefs/api/README.md) for the grounded v1 API feature map and [briefs/architecture/architecture.brief](./briefs/architecture/architecture.brief) for verified architectural invariants.
-
-
