@@ -656,9 +656,42 @@ async function callTool(
       u.searchParams.set("include", includes.join(","));
     }
     const resp = await stub.fetch(new Request(u.toString(), { method: "GET" }));
+    if (!resp.ok) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: await resp.text() }],
+      };
+    }
+    const data = (await resp.json()) as {
+      note: Record<string, unknown>;
+      edges: string[];
+      latest_check: Record<string, unknown> | null;
+      source?: string;
+    };
+    const n = data.note;
     return {
-      isError: !resp.ok,
-      content: [{ type: "text", text: await resp.text() }],
+      isError: false,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            note: {
+              path: n.path,
+              namespace: n.namespace,
+              content_sha256: n.content_sha256,
+              is_markdown: Boolean(n.is_markdown),
+              claim_count: n.claim_count,
+              verdict: n.verdict,
+              drifted: n.drifted,
+              dirty: n.dirty,
+              updated_at: n.updated_at,
+            },
+            edges: data.edges,
+            latest_check: data.latest_check,
+            ...(data.source !== undefined ? { source: data.source } : {}),
+          }),
+        },
+      ],
     };
   }
 
@@ -746,7 +779,7 @@ async function callTool(
         checked_at: number;
         updated_at: number;
       };
-      citing_notes: string[];
+      citing_notes: Array<string | { path: string }>;
     };
     const obj = await env.BLOBS.get(meta.witness.r2_key);
     if (!obj) {
@@ -757,6 +790,7 @@ async function callTool(
     }
 
     const contentType = meta.witness.content_type || "application/octet-stream";
+    const citingNotePaths = (meta.citing_notes ?? []).map((n) => (typeof n === "string" ? n : n.path));
     const baseMeta = {
       uri: meta.witness.uri,
       content_type: contentType,
@@ -764,7 +798,7 @@ async function callTool(
       content_sha256: meta.witness.content_sha256,
       etag: meta.witness.etag,
       checked_at: meta.witness.checked_at,
-      citing_notes: meta.citing_notes,
+      citing_notes: citingNotePaths,
     };
 
     if (contentType.startsWith("image/")) {
