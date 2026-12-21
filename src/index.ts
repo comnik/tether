@@ -42,7 +42,10 @@ function checkBearerAuth(request: Request, env: Env): Response | null {
   const auth = request.headers.get("authorization") ?? "";
   const prefix = "Bearer ";
   if (!auth.startsWith(prefix) || !timingSafeEqual(auth.slice(prefix.length), expected)) {
-    return Response.json({ error: "unauthorized" }, { status: 401 });
+    return Response.json(
+      { error: "unauthorized" },
+      { status: 401, headers: { "www-authenticate": "Bearer" } },
+    );
   }
   return null;
 }
@@ -387,9 +390,59 @@ export default {
         return await handleWorkerPublishNote(space, request, env, stub);
       }
       if (request.method === "GET" && subpath === "/about") {
+        const uris = url.searchParams.getAll("uri").filter(Boolean);
+        const prefixes = url.searchParams.getAll("prefix").filter(Boolean);
         await ensureFreshUrlWitnesses(space, env, stub, {
-          witness_uri: url.searchParams.get("uri") ?? undefined,
-          witness_prefix: url.searchParams.get("prefix") ?? undefined,
+          ...(uris.length === 1 ? { witness_uri: uris[0] } : {}),
+          ...(uris.length > 1 ? { uris } : {}),
+          ...(prefixes.length === 1 ? { witness_prefix: prefixes[0] } : {}),
+          ...(prefixes.length > 1 ? { witness_prefixes: prefixes } : {}),
+        });
+      } else if (request.method === "POST" && subpath === "/about") {
+        const rawBody = await request.text();
+        let parsed: { uri?: string; prefix?: string; uris?: string[]; prefixes?: string[] } = {};
+        try {
+          parsed = JSON.parse(rawBody || "{}") as typeof parsed;
+        } catch {
+          return Response.json({ error: "invalid JSON body" }, { status: 400 });
+        }
+        const uris = [
+          ...(typeof parsed.uri === "string" && parsed.uri.trim() ? [parsed.uri.trim()] : []),
+          ...(Array.isArray(parsed.uris)
+            ? parsed.uris.filter((u): u is string => typeof u === "string" && Boolean(u.trim()))
+            : []),
+        ];
+        const prefixes = [
+          ...(typeof parsed.prefix === "string" && parsed.prefix.trim() ? [parsed.prefix.trim()] : []),
+          ...(Array.isArray(parsed.prefixes)
+            ? parsed.prefixes.filter((p): p is string => typeof p === "string" && Boolean(p.trim()))
+            : []),
+        ];
+        await ensureFreshUrlWitnesses(space, env, stub, {
+          ...(uris.length === 1 ? { witness_uri: uris[0] } : {}),
+          ...(uris.length > 1 ? { uris } : {}),
+          ...(prefixes.length === 1 ? { witness_prefix: prefixes[0] } : {}),
+          ...(prefixes.length > 1 ? { witness_prefixes: prefixes } : {}),
+        });
+        const forwardUrl = new URL(request.url);
+        forwardUrl.pathname = "/about";
+        return stub.fetch(
+          new Request(forwardUrl.toString(), {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-tether-space-hash": await spaceHashHex(space),
+            },
+            body: rawBody || "{}",
+          }),
+        );
+      } else if (
+        request.method === "GET" &&
+        subpath === "/search" &&
+        url.searchParams.get("repair") !== "false"
+      ) {
+        await ensureFreshUrlWitnesses(space, env, stub, {
+          path_prefix: url.searchParams.get("path_prefix") ?? undefined,
         });
       } else if (
         request.method === "GET" &&
@@ -448,6 +501,8 @@ export default {
           "GET /domains/:space/status",
           "POST /domains/:space/publish",
           "GET /domains/:space/about?uri=...&prefix=...",
+          "POST /domains/:space/about",
+          "GET /domains/:space/search?q=...&kind=all|claim|assumption&path_prefix=...&limit=20",
           "POST /domains/:space/webhooks/github",
           "PUT /domains/:space/notes",
           "POST /domains/:space/notes/commit",

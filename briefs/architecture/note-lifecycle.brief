@@ -66,8 +66,16 @@
     (witness "../../src/domain-do.ts"))
   (claim "handleGitHubWebhook fetches added or modified tracked witness files via syncUrlWitness and deletes removed witnesses, dirtying citing notes lazily without triggering immediate revalidation"
     (witness "../../src/github-webhook.ts"))
-  (claim "On reads (about, notes, or get_note), ensureFreshUrlWitnesses claims expired https witnesses past the 5-minute TTL via POST /witnesses/claim-expired with DO single-flight coalescing, issues conditional If-None-Match or If-Modified-Since requests, touches checked_at on HTTP 304 or fail-open error backoff, and commits to POST /witnesses/commit on HTTP 200"
-    (witness "../../src/fetch-witness.ts" "../../src/domain-do.ts" "../../src/index.ts" "../../src/mcp.ts"))
+  (claim "ensureFreshUrlWitnesses posts to /witnesses/claim-expired using URL_WITNESS_TTL_MS (5 minutes), calls syncUrlWitness for each claimed URI, and calls touchWitness with a 30-second URL_ERROR_BACKOFF_MS backoff on errors"
+    (witness "../../src/fetch-witness.ts"))
+  (claim "syncUrlWitness sends if-none-match and if-modified-since headers when validators exist, calls touchWitness on HTTP 304, and stores ok responses via putContentAddressedBlob before committing to POST /witnesses/commit"
+    (witness "../../src/fetch-witness.ts"))
+  (claim "POST /witnesses/claim-expired in GroundedDomainDO coordinates single-flight claiming through inflightUrlRefreshes for expired https witnesses"
+    (witness "../../src/domain-do.ts"))
+  (claim "src/index.ts calls ensureFreshUrlWitnesses on GET and POST /about, GET /search (unless repair=false), GET /notes (unless repair=false), and GET /notes/:path"
+    (witness "../../src/index.ts"))
+  (claim "src/mcp.ts calls ensureFreshUrlWitnesses on about, search, list_notes, get_note, and get_witness"
+    (witness "../../src/mcp.ts"))
 
   (claim "External witness mutations invalidate only notes citing the changed or deleted witness URI via dirtyNotesForWitness, skipping invalidation on unchanged content hashes"
     (and
@@ -75,7 +83,9 @@
       "dirtyNotesForWitness sets dirty to 1 and increments dirty_gen for every note having an edge referencing that witness_uri"
       "DELETE /witnesses removes the witness row and always calls dirtyNotesForWitness for the deleted uri"
       "handleGitHubWebhook fetches added or modified tracked witness files via syncUrlWitness and deletes removed witnesses, dirtying citing notes lazily without triggering immediate revalidation"
-      "On reads (about, notes, or get_note), ensureFreshUrlWitnesses claims expired https witnesses past the 5-minute TTL via POST /witnesses/claim-expired with DO single-flight coalescing, issues conditional If-None-Match or If-Modified-Since requests, touches checked_at on HTTP 304 or fail-open error backoff, and commits to POST /witnesses/commit on HTTP 200")))
+      "ensureFreshUrlWitnesses posts to /witnesses/claim-expired using URL_WITNESS_TTL_MS (5 minutes), calls syncUrlWitness for each claimed URI, and calls touchWitness with a 30-second URL_ERROR_BACKOFF_MS backoff on errors"
+      "syncUrlWitness sends if-none-match and if-modified-since headers when validators exist, calls touchWitness on HTTP 304, and stores ok responses via putContentAddressedBlob before committing to POST /witnesses/commit"
+      "POST /witnesses/claim-expired in GroundedDomainDO coordinates single-flight claiming through inflightUrlRefreshes for expired https witnesses")))
 
 ;; ── 4. Invalidation from Other Briefs in the Tether ──────────────────────────
 

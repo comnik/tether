@@ -177,7 +177,7 @@
 (detail
   (claim "GroundedDomainDO initializes its SQLite schema inside ctx.blockConcurrencyWhile in its constructor"
     (witness "../../src/domain-do.ts"))
-  (claim "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, and oracle_cache"
+  (claim "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, oracle_cache, and search_docs plus an FTS5 virtual table search_fts over verified claims and assumptions"
     (witness "../../src/domain-do.ts"))
   (claim "The edges table has primary key (note_path, witness_uri) and indexes on (witness_uri, note_path) and (witness_prefix, note_path)"
     (witness "../../src/domain-do.ts"))
@@ -186,10 +186,10 @@
   (claim "GroundedDomainDO.fetch catches thrown errors and returns them as HTTP 400 JSON"
     (witness "../../src/domain-do.ts"))
 
-  (claim "GroundedDomainDO initializes a five-table SQLite schema with forward and reverse edge indexes and a model-scoped oracle cache"
+  (claim "GroundedDomainDO initializes its SQLite schema with forward and reverse edge indexes, a model-scoped oracle cache, and a native FTS5 index over verified claims and assumptions"
     (and
       "GroundedDomainDO initializes its SQLite schema inside ctx.blockConcurrencyWhile in its constructor"
-      "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, and oracle_cache"
+      "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, oracle_cache, and search_docs plus an FTS5 virtual table search_fts over verified claims and assumptions"
       "The edges table has primary key (note_path, witness_uri) and indexes on (witness_uri, note_path) and (witness_prefix, note_path)"
       "The oracle_cache table uses composite primary key (digest, model)")))
 
@@ -203,7 +203,7 @@
 
   (claim "SQLite edges support both note-to-witness and witness-to-note lookups"
     (and
-      "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, and oracle_cache"
+      "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, oracle_cache, and search_docs plus an FTS5 virtual table search_fts over verified claims and assumptions"
       "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or browses notes hierarchically by path_prefix with optional recursive=false and directories"
       "dirtyNotesForWitness queries edges by witness_uri to mark citing notes dirty and increment dirty_gen"
       "repairDirtyBatch queries edges by note_path to discover cited witness URIs for dirty notes")))
@@ -211,19 +211,29 @@
 ;; ── 6. Invariant: Reads Always Return Fresh Results Modulo URL TTL ───────────
 
 (detail
-  (claim "Before forwarding to GroundedDomainDO, src/index.ts runs ensureFreshUrlWitnesses on GET /about, GET /notes (unless repair=false), and GET /notes/:path, and src/mcp.ts runs ensureFreshUrlWitnesses on about, list_notes, and get_note"
-    (witness "../../src/index.ts" "../../src/mcp.ts"))
-  (claim "ensureFreshUrlWitnesses claims https witnesses past the 5-minute URL_WITNESS_TTL_MS via POST /witnesses/claim-expired with DO inflightUrlRefreshes single-flight coalescing, issues conditional If-None-Match and If-Modified-Since requests, commits on HTTP 200, and calls POST /witnesses/touch on HTTP 304 or a 30-second fail-open error backoff"
-    (witness "../../src/fetch-witness.ts" "../../src/domain-do.ts"))
+  (claim "Before forwarding to GroundedDomainDO, src/index.ts runs ensureFreshUrlWitnesses on GET and POST /about, GET /search (unless repair=false), GET /notes (unless repair=false), and GET /notes/:path"
+    (witness "../../src/index.ts"))
+  (claim "In src/mcp.ts, about, search, list_notes, get_note, and get_witness call ensureFreshUrlWitnesses before querying GroundedDomainDO"
+    (witness "../../src/mcp.ts"))
+  (claim "ensureFreshUrlWitnesses posts to /witnesses/claim-expired using URL_WITNESS_TTL_MS (5 minutes), calls syncUrlWitness for each claimed URI, and calls touchWitness with a 30-second fail-open URL_ERROR_BACKOFF_MS error backoff on origin errors"
+    (witness "../../src/fetch-witness.ts"))
+  (claim "syncUrlWitness sends if-none-match and if-modified-since headers when validators exist, calls touchWitness on HTTP 304, and stores ok responses via putContentAddressedBlob before committing to POST /witnesses/commit"
+    (witness "../../src/fetch-witness.ts"))
+  (claim "POST /witnesses/claim-expired in GroundedDomainDO coordinates single-flight URL refresh claiming through inflightUrlRefreshes for https witnesses past the 5-minute DEFAULT_URL_WITNESS_TTL_MS"
+    (witness "../../src/domain-do.ts"))
   (claim "POST /witnesses/commit dirties citing notes via dirtyNotesForWitness only when content_sha256 changes, and DELETE /witnesses dirties citing notes"
     (witness "../../src/domain-do.ts"))
   (claim "Creating, updating with a changed content_sha256, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
     (witness "../../src/domain-do.ts"))
   (claim "POST /notes/commit marks the written note dirty, and POST /notes/publish marks the written note dirty if any cited witness or other namespaced note changed while verification was in flight"
     (witness "../../src/domain-do.ts"))
-  (claim "GroundedDomainDO, src/index.ts, and src/mcp.ts expose no /check or /recheck route or tool"
-    (witness "../../src/domain-do.ts" "../../src/index.ts" "../../src/mcp.ts"))
-  (claim "In GroundedDomainDO, GET /about calls ensureFresh, GET /notes/:path calls ensureFresh for existing notes, and GET /notes and GET /status call ensureFresh unless repair=false"
+  (claim "GroundedDomainDO exposes no /check or /recheck route"
+    (witness "../../src/domain-do.ts"))
+  (claim "src/index.ts exposes no /check or /recheck route"
+    (witness "../../src/index.ts"))
+  (claim "src/mcp.ts exposes no check or recheck tool"
+    (witness "../../src/mcp.ts"))
+  (claim "In GroundedDomainDO, GET and POST /about call ensureFresh, GET /notes/:path calls ensureFresh for existing notes, and GET /search, GET /notes, and GET /status call ensureFresh unless repair=false"
     (witness "../../src/domain-do.ts"))
   (claim "ensureFresh coalesces concurrent readers through inflightRepairs keyed by note path and dirty_gen and loops up to 5 attempts if a concurrent write bumps dirty_gen mid-repair"
     (witness "../../src/domain-do.ts"))
@@ -234,15 +244,20 @@
   (claim "POST /notes/publish and POST /notes/commit enforce compare-and-swap via checkCas both before async work and right before SQLite writes, returning HTTP 409 on missing or mismatched expected_sha256 for existing notes"
     (witness "../../src/domain-do.ts"))
 
-  (claim "Reading a note via about, notes/:path, or notes (unless repair=false) returns a freshly verified result modulo the 5-minute external URL TTL (with 30-second fail-open origin error backoff and a 5-attempt repair loop cap), while note writes enforce CAS and no manual check or recheck API is exposed"
+  (claim "Reading a note via about, search, notes/:path, or notes (unless repair=false) returns a freshly verified result modulo the 5-minute external URL TTL (with 30-second fail-open origin error backoff and a 5-attempt repair loop cap), while note writes enforce CAS and no manual check or recheck API is exposed"
     (and
-      "Before forwarding to GroundedDomainDO, src/index.ts runs ensureFreshUrlWitnesses on GET /about, GET /notes (unless repair=false), and GET /notes/:path, and src/mcp.ts runs ensureFreshUrlWitnesses on about, list_notes, and get_note"
-      "ensureFreshUrlWitnesses claims https witnesses past the 5-minute URL_WITNESS_TTL_MS via POST /witnesses/claim-expired with DO inflightUrlRefreshes single-flight coalescing, issues conditional If-None-Match and If-Modified-Since requests, commits on HTTP 200, and calls POST /witnesses/touch on HTTP 304 or a 30-second fail-open error backoff"
+      "Before forwarding to GroundedDomainDO, src/index.ts runs ensureFreshUrlWitnesses on GET and POST /about, GET /search (unless repair=false), GET /notes (unless repair=false), and GET /notes/:path"
+      "In src/mcp.ts, about, search, list_notes, get_note, and get_witness call ensureFreshUrlWitnesses before querying GroundedDomainDO"
+      "ensureFreshUrlWitnesses posts to /witnesses/claim-expired using URL_WITNESS_TTL_MS (5 minutes), calls syncUrlWitness for each claimed URI, and calls touchWitness with a 30-second fail-open URL_ERROR_BACKOFF_MS error backoff on origin errors"
+      "syncUrlWitness sends if-none-match and if-modified-since headers when validators exist, calls touchWitness on HTTP 304, and stores ok responses via putContentAddressedBlob before committing to POST /witnesses/commit"
+      "POST /witnesses/claim-expired in GroundedDomainDO coordinates single-flight URL refresh claiming through inflightUrlRefreshes for https witnesses past the 5-minute DEFAULT_URL_WITNESS_TTL_MS"
       "POST /witnesses/commit dirties citing notes via dirtyNotesForWitness only when content_sha256 changes, and DELETE /witnesses dirties citing notes"
       "Creating, updating with a changed content_sha256, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
       "POST /notes/commit marks the written note dirty, and POST /notes/publish marks the written note dirty if any cited witness or other namespaced note changed while verification was in flight"
-      "GroundedDomainDO, src/index.ts, and src/mcp.ts expose no /check or /recheck route or tool"
-      "In GroundedDomainDO, GET /about calls ensureFresh, GET /notes/:path calls ensureFresh for existing notes, and GET /notes and GET /status call ensureFresh unless repair=false"
+      "GroundedDomainDO exposes no /check or /recheck route"
+      "src/index.ts exposes no /check or /recheck route"
+      "src/mcp.ts exposes no check or recheck tool"
+      "In GroundedDomainDO, GET and POST /about call ensureFresh, GET /notes/:path calls ensureFresh for existing notes, and GET /search, GET /notes, and GET /status call ensureFresh unless repair=false"
       "ensureFresh coalesces concurrent readers through inflightRepairs keyed by note path and dirty_gen and loops up to 5 attempts if a concurrent write bumps dirty_gen mid-repair"
       "repairDirtyBatch loads namespaces and available cited witness blobs into one WasmCheckSession, resolves oracle_cache hits before running drained batches in parallel with runJevBatch, persists newly resolved answers and checks, and clears dirty only when dirty_gen still matches"
       "POST /notes/publish and POST /notes/commit enforce compare-and-swap via checkCas both before async work and right before SQLite writes, returning HTTP 409 on missing or mismatched expected_sha256 for existing notes")))

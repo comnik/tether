@@ -322,6 +322,7 @@ export async function ensureFreshUrlWitnesses(
   scope?: {
     witness_uri?: string;
     witness_prefix?: string;
+    witness_prefixes?: string[];
     note_path?: string;
     path_prefix?: string;
     uris?: string[];
@@ -336,9 +337,10 @@ export async function ensureFreshUrlWitnesses(
       body: JSON.stringify({
         ...(scope?.witness_uri ? { witness_uri: scope.witness_uri } : {}),
         ...(scope?.witness_prefix ? { witness_prefix: scope.witness_prefix } : {}),
+        ...(scope?.witness_prefixes?.length ? { witness_prefixes: scope.witness_prefixes } : {}),
         ...(scope?.note_path ? { note_path: scope.note_path } : {}),
         ...(scope?.path_prefix ? { path_prefix: scope.path_prefix } : {}),
-        ...(scope?.uris ? { uris: scope.uris } : {}),
+        ...(scope?.uris?.length ? { uris: scope.uris } : {}),
         ttl_ms: ttlMs,
       }),
     }),

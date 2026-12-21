@@ -7,6 +7,7 @@ import {
   extractCitedUrls,
 } from "./fetch-witness";
 import { normalizeNotePath } from "./paths";
+import { filterWitnessLines } from "./search";
 import { BUNDLED_SKILLS, findSkill, findSkillByUri } from "./skills";
 
 interface JsonRpcRequest {
@@ -34,7 +35,11 @@ function buildInstructions(defaultSpace?: string, origin?: string): string {
 Every note stored in tether is a \`.brief\` (or Markdown with \`\`\`brief fences) whose claims are machine-checked against cited witness files. Notes that pass verification are indexed bi-directionally so any agent can later query \`about(uri)\` and receive only live, currently-verified claims and explicit \`(assume ...)\` statements.
 
 ### Core workflow
-1. **Check what is already known (always fresh):** Call \`about(uri)\` or \`about(prefix)\`, browse the note directory hierarchy with \`list_notes(path_prefix?, recursive?)\`, read full source with \`get_note(path)\`, or inspect \`list_witnesses\`. Whenever a witness or upstream namespace changes, downstream notes are cheaply marked dirty and automatically re-verified on the next read (coalesced single-flight across concurrent readers) — there is no manual recheck step.
+1. **Discover & query what is already known (always fresh):**
+   - Full-text search across live-verified claims, explicit assumptions, note paths, and cited witness URIs with \`search(query, kind?, path_prefix?, limit?)\`.
+   - Retrieve derived context for one or many witnesses with \`about(uri?, prefix?, uris?, prefixes?)\` — pass \`uris: [...]\` (e.g. files matched by a local codebase grep) to fetch all verified claims, assumptions, and drifted notes citing that set in one call, or call \`about()\` with no arguments for the whole space.
+   - Browse the note directory hierarchy with \`list_notes(path_prefix?, recursive?)\` (includes each note's cited witness \`edges\`), read full note source with \`get_note(path)\`, or inspect stored witnesses directly with \`list_witnesses\` and \`get_witness(uri, query?)\`.
+   - Whenever a witness or upstream namespace changes, downstream notes are cheaply marked dirty and automatically re-verified on the next read (coalesced single-flight across concurrent readers) — there is no manual recheck step.
 2. **Provide evidence (or cite URLs directly):** Public \`https://\` URLs and GitHub blob URLs (\`https://github.com/owner/repo/blob/ref/path\`) cited in \`(witness "https://...")\` are fetched automatically into content-addressed R2 on \`publish\` and revalidated automatically on reads after a 5-minute TTL using conditional HTTP requests (\`If-None-Match\` / \`If-Modified-Since\`). For local/private files not reachable over HTTPS, ingest them first with \`put_witness(uri, content)\`.
 3. **Publish & update with CAS:** Notes are addressed by hierarchical relative \`path\` (like \`architecture/auth.brief\` or \`notes/deploy.md\`). Call \`publish(path, source, expected_sha256?)\`.
    - Creating a new note at \`path\`: omit \`expected_sha256\`.
@@ -134,15 +139,54 @@ function toolDefinitions(defaultSpace?: string) {
     {
       name: "about",
       description:
-        "Query live grounded knowledge about a witness URI or path prefix. Automatically repairs any dirty notes before returning ONLY currently-verified claims, explicit (assume ...) statements, and any drifted notes.",
+        "Query live grounded context about one or more witness URIs and/or path prefixes (or call with no filters for the entire space). Pass `uris` (e.g. file paths found via local grep) to fetch all derived verified claims, explicit `(assume ...)` statements, and drifted notes citing that witness set in one call. Automatically repairs dirty notes first.",
       inputSchema: {
         type: "object",
         properties: {
           space: spaceProp,
-          uri: { type: "string", description: "Exact witness URI (e.g. src/server.ts)." },
-          prefix: { type: "string", description: "Witness path prefix (e.g. src/auth)." },
+          uri: { type: "string", description: "Single exact witness URI (e.g. src/server.ts)." },
+          prefix: { type: "string", description: "Single witness path prefix (e.g. src/auth)." },
+          uris: {
+            type: "array",
+            items: { type: "string" },
+            description: "Batch of exact witness URIs (e.g. locally grepped file paths) to look up derived context for in one call.",
+          },
+          prefixes: {
+            type: "array",
+            items: { type: "string" },
+            description: "Batch of witness path prefixes to look up derived context for in one call.",
+          },
         },
         required: [...reqSpace],
+      },
+    },
+    {
+      name: "search",
+      description:
+        "Full-text BM25 search (SQLite FTS5 with Porter stemming) over live-verified claims, explicit assumptions, note paths, namespaces, and cited witness URIs. Automatically repairs dirty notes before searching so drifted claims never leak as verified. Supports quoted phrases, prefix wildcards (e.g. invar*), and uppercase OR / NOT.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          space: spaceProp,
+          query: {
+            type: "string",
+            description: 'Search query (e.g. "database kernel", sovereign-iam, invar* OR trajectory).',
+          },
+          kind: {
+            type: "string",
+            enum: ["all", "claim", "assumption"],
+            description: "Filter hits to verified claims, explicit assumptions, or all (default all).",
+          },
+          path_prefix: {
+            type: "string",
+            description: "Optional note directory prefix filter (e.g. opportunities/).",
+          },
+          limit: {
+            type: "number",
+            description: "Maximum number of ranked hits to return (1-100, default 20).",
+          },
+        },
+        required: [...reqSpace, "query"],
       },
     },
     {
@@ -230,6 +274,27 @@ function toolDefinitions(defaultSpace?: string) {
       },
     },
     {
+      name: "get_witness",
+      description:
+        "Read a stored witness's metadata, citing notes, and live content directly from R2 (UTF-8 text or image). Optionally pass `query` to extract only matching lines with surrounding context from large text witnesses.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          space: spaceProp,
+          uri: { type: "string", description: "Exact witness URI to read." },
+          query: {
+            type: "string",
+            description: "Optional case-insensitive keyword filter to return only matching line blocks (+/- 2 lines) from text witnesses.",
+          },
+          max_bytes: {
+            type: "number",
+            description: "Maximum UTF-8 bytes of witness content to return (default 65536, max 262144).",
+          },
+        },
+        required: [...reqSpace, "uri"],
+      },
+    },
+    {
       name: "delete_witness",
       description:
         "Delete a witness pointer from the space (automatically dirties any citing notes).",
@@ -278,7 +343,10 @@ async function callTool(
   env: Env,
   ctx: ExecutionContext,
   defaultSpace?: string,
-): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
+): Promise<{
+  content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
+  isError?: boolean;
+}> {
   if (name === "read_skill") {
     const skillName = typeof args.name === "string" ? args.name : "";
     const skill = findSkill(skillName);
@@ -379,15 +447,77 @@ async function callTool(
   }
 
   if (name === "about") {
-    const uri = typeof args.uri === "string" && args.uri ? args.uri : undefined;
-    const prefix = typeof args.prefix === "string" && args.prefix ? args.prefix : undefined;
+    const uris = [
+      ...(typeof args.uri === "string" && args.uri.trim() ? [args.uri.trim()] : []),
+      ...(Array.isArray(args.uris)
+        ? args.uris.filter((u): u is string => typeof u === "string" && Boolean(u.trim())).map((u) => u.trim())
+        : []),
+    ];
+    const prefixes = [
+      ...(typeof args.prefix === "string" && args.prefix.trim() ? [args.prefix.trim()] : []),
+      ...(Array.isArray(args.prefixes)
+        ? args.prefixes
+            .filter((p): p is string => typeof p === "string" && Boolean(p.trim()))
+            .map((p) => p.trim())
+        : []),
+    ];
+    const uniqueUris = [...new Set(uris)];
+    const uniquePrefixes = [...new Set(prefixes)];
+
     await ensureFreshUrlWitnesses(space, env, stub, {
-      witness_uri: uri,
-      witness_prefix: prefix,
+      ...(uniqueUris.length === 1 ? { witness_uri: uniqueUris[0] } : {}),
+      ...(uniqueUris.length > 1 ? { uris: uniqueUris } : {}),
+      ...(uniquePrefixes.length === 1 ? { witness_prefix: uniquePrefixes[0] } : {}),
+      ...(uniquePrefixes.length > 1 ? { witness_prefixes: uniquePrefixes } : {}),
     });
-    const u = new URL("https://tether.internal/about");
-    if (uri) u.searchParams.set("uri", uri);
-    if (prefix) u.searchParams.set("prefix", prefix);
+
+    const resp =
+      uniqueUris.length > 1 || uniquePrefixes.length > 1
+        ? await stub.fetch(
+            new Request("https://tether.internal/about", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                ...(uniqueUris.length > 0 ? { uris: uniqueUris } : {}),
+                ...(uniquePrefixes.length > 0 ? { prefixes: uniquePrefixes } : {}),
+              }),
+            }),
+          )
+        : await (() => {
+            const u = new URL("https://tether.internal/about");
+            if (uniqueUris[0]) u.searchParams.set("uri", uniqueUris[0]);
+            if (uniquePrefixes[0]) u.searchParams.set("prefix", uniquePrefixes[0]);
+            return stub.fetch(new Request(u.toString(), { method: "GET" }));
+          })();
+
+    return {
+      isError: !resp.ok,
+      content: [{ type: "text", text: await resp.text() }],
+    };
+  }
+
+  if (name === "search") {
+    const query = typeof args.query === "string" ? args.query.trim() : "";
+    if (!query) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: JSON.stringify({ error: "`query` is required" }) }],
+      };
+    }
+    const pathPrefix =
+      typeof args.path_prefix === "string" && args.path_prefix.trim()
+        ? args.path_prefix.trim()
+        : undefined;
+    await ensureFreshUrlWitnesses(space, env, stub, {
+      ...(pathPrefix ? { path_prefix: pathPrefix } : {}),
+    });
+    const u = new URL("https://tether.internal/search");
+    u.searchParams.set("q", query);
+    if (typeof args.kind === "string" && args.kind) u.searchParams.set("kind", args.kind);
+    if (pathPrefix) u.searchParams.set("path_prefix", pathPrefix);
+    if (typeof args.limit === "number" && Number.isFinite(args.limit)) {
+      u.searchParams.set("limit", String(Math.trunc(args.limit)));
+    }
     const resp = await stub.fetch(new Request(u.toString(), { method: "GET" }));
     return {
       isError: !resp.ok,
@@ -457,9 +587,45 @@ async function callTool(
     if (pathPrefix) u.searchParams.set("path_prefix", pathPrefix);
     if (!recursive) u.searchParams.set("recursive", "false");
     const resp = await stub.fetch(new Request(u.toString(), { method: "GET" }));
+    if (!resp.ok) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: await resp.text() }],
+      };
+    }
+    const data = (await resp.json()) as {
+      path_prefix?: string;
+      recursive: boolean;
+      directories: string[];
+      notes: Array<Record<string, unknown>>;
+    };
+    const compactNotes = data.notes.map((n) => ({
+      path: n.path,
+      namespace: n.namespace,
+      content_sha256: n.content_sha256,
+      is_markdown: Boolean(n.is_markdown),
+      claim_count: n.claim_count,
+      verified_claims: n.verified_claims,
+      verdict: n.verdict,
+      drifted: n.drifted,
+      dirty: n.dirty,
+      edges: n.edges ?? [],
+      checked_at: n.checked_at,
+      updated_at: n.updated_at,
+    }));
     return {
-      isError: !resp.ok,
-      content: [{ type: "text", text: await resp.text() }],
+      isError: false,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ...(data.path_prefix ? { path_prefix: data.path_prefix } : {}),
+            recursive: data.recursive,
+            directories: data.directories,
+            notes: compactNotes,
+          }),
+        },
+      ],
     };
   }
 
@@ -527,9 +693,161 @@ async function callTool(
     const u = new URL("https://tether.internal/witnesses");
     if (typeof args.prefix === "string" && args.prefix) u.searchParams.set("prefix", args.prefix);
     const resp = await stub.fetch(new Request(u.toString(), { method: "GET" }));
+    if (!resp.ok) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: await resp.text() }],
+      };
+    }
+    const data = (await resp.json()) as { witnesses: Array<Record<string, unknown>> };
+    const compact = data.witnesses.map((w) => ({
+      uri: w.uri,
+      content_type: w.content_type,
+      byte_length: w.byte_length,
+      content_sha256: w.content_sha256,
+      etag: w.etag,
+      checked_at: w.checked_at,
+      updated_at: w.updated_at,
+    }));
     return {
-      isError: !resp.ok,
-      content: [{ type: "text", text: await resp.text() }],
+      isError: false,
+      content: [{ type: "text", text: JSON.stringify({ witnesses: compact }) }],
+    };
+  }
+
+  if (name === "get_witness") {
+    const uri = typeof args.uri === "string" ? args.uri.trim() : "";
+    if (!uri) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: JSON.stringify({ error: "`uri` is required" }) }],
+      };
+    }
+    await ensureFreshUrlWitnesses(space, env, stub, { witness_uri: uri });
+    const metaResp = await stub.fetch(
+      new Request(`https://tether.internal/witnesses?uri=${encodeURIComponent(uri)}`, {
+        method: "GET",
+      }),
+    );
+    if (!metaResp.ok) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: await metaResp.text() }],
+      };
+    }
+    const meta = (await metaResp.json()) as {
+      witness: {
+        uri: string;
+        r2_key: string;
+        content_sha256: string;
+        byte_length: number;
+        content_type: string;
+        etag: string | null;
+        checked_at: number;
+        updated_at: number;
+      };
+      citing_notes: string[];
+    };
+    const obj = await env.BLOBS.get(meta.witness.r2_key);
+    if (!obj) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: JSON.stringify({ error: `blob missing for witness ${uri}` }) }],
+      };
+    }
+
+    const contentType = meta.witness.content_type || "application/octet-stream";
+    const baseMeta = {
+      uri: meta.witness.uri,
+      content_type: contentType,
+      byte_length: meta.witness.byte_length,
+      content_sha256: meta.witness.content_sha256,
+      etag: meta.witness.etag,
+      checked_at: meta.witness.checked_at,
+      citing_notes: meta.citing_notes,
+    };
+
+    if (contentType.startsWith("image/")) {
+      const buf = new Uint8Array(await obj.arrayBuffer());
+      let bin = "";
+      const chunkSize = 0x8000;
+      for (let i = 0; i < buf.length; i += chunkSize) {
+        bin += String.fromCharCode(...buf.subarray(i, i + chunkSize));
+      }
+      return {
+        isError: false,
+        content: [
+          { type: "text", text: JSON.stringify(baseMeta) },
+          { type: "image", data: btoa(bin), mimeType: contentType },
+        ],
+      };
+    }
+
+    const isLikelyText =
+      contentType.startsWith("text/") ||
+      contentType.includes("json") ||
+      contentType.includes("xml") ||
+      contentType.includes("javascript") ||
+      contentType.includes("typescript") ||
+      contentType.includes("yaml") ||
+      contentType.includes("toml");
+
+    if (!isLikelyText && meta.witness.byte_length > 262_144) {
+      return {
+        isError: false,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              ...baseMeta,
+              binary: true,
+              note: "Binary witness exceeds inline text limit; fetch via REST GET /domains/:space/witnesses?uri=...&include=blob.",
+            }),
+          },
+        ],
+      };
+    }
+
+    const rawText = await obj.text();
+    const query = typeof args.query === "string" ? args.query.trim() : "";
+    if (query) {
+      const filtered = filterWitnessLines(rawText, query);
+      return {
+        isError: false,
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              ...baseMeta,
+              query,
+              matched_lines: filtered.matched_lines,
+              total_lines: filtered.total_lines,
+              truncated: filtered.truncated,
+              excerpt: filtered.excerpt,
+            }),
+          },
+        ],
+      };
+    }
+
+    const maxBytesRaw =
+      typeof args.max_bytes === "number" && Number.isFinite(args.max_bytes)
+        ? Math.trunc(args.max_bytes)
+        : 65_536;
+    const maxBytes = Math.min(Math.max(maxBytesRaw, 1024), 262_144);
+    const truncated = rawText.length > maxBytes;
+    return {
+      isError: false,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            ...baseMeta,
+            truncated,
+            content: truncated ? rawText.slice(0, maxBytes) : rawText,
+          }),
+        },
+      ],
     };
   }
 

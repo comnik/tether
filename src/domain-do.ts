@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
 import { runJevBatch, WORKERS_AI_JEV_MODEL } from "./jev";
 import { decodeUrlNotePath, normalizeDirPrefix, normalizeNotePath } from "./paths";
+import { buildFts5Query, extractSearchEntries } from "./search";
 import {
   type ClaimNodeReport,
   getEngineInfo,
@@ -196,7 +197,101 @@ export class GroundedDomainDO extends DurableObject<Env> {
         created_at INTEGER NOT NULL,
         PRIMARY KEY (digest, model)
       );
+
+      CREATE TABLE IF NOT EXISTS search_docs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        note_path TEXT NOT NULL,
+        namespace TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL,
+        text TEXT NOT NULL,
+        cites_json TEXT NOT NULL DEFAULT '[]',
+        cites_text TEXT NOT NULL DEFAULT '',
+        checked_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_search_docs_note ON search_docs(note_path);
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+        text,
+        note_path,
+        namespace,
+        cites_text,
+        content='search_docs',
+        content_rowid='id',
+        tokenize='porter unicode61'
+      );
+
+      CREATE TRIGGER IF NOT EXISTS search_docs_ai AFTER INSERT ON search_docs BEGIN
+        INSERT INTO search_fts(rowid, text, note_path, namespace, cites_text)
+        VALUES (new.id, new.text, new.note_path, new.namespace, new.cites_text);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS search_docs_ad AFTER DELETE ON search_docs BEGIN
+        INSERT INTO search_fts(search_fts, rowid, text, note_path, namespace, cites_text)
+        VALUES ('delete', old.id, old.text, old.note_path, old.namespace, old.cites_text);
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS search_docs_au AFTER UPDATE ON search_docs BEGIN
+        INSERT INTO search_fts(search_fts, rowid, text, note_path, namespace, cites_text)
+        VALUES ('delete', old.id, old.text, old.note_path, old.namespace, old.cites_text);
+        INSERT INTO search_fts(rowid, text, note_path, namespace, cites_text)
+        VALUES (new.id, new.text, new.note_path, new.namespace, new.cites_text);
+      END;
     `);
+
+    this.backfillSearchIndexIfEmpty();
+  }
+
+  private reindexNoteSearch(
+    notePath: string,
+    namespace: string | null,
+    report: { claims?: ClaimNodeReport[]; assumptions?: string[] },
+    checkedAt: number,
+  ): void {
+    this.sql.exec("DELETE FROM search_docs WHERE note_path = ?", notePath);
+    const entries = extractSearchEntries(notePath, namespace, report, checkedAt);
+    for (const entry of entries) {
+      this.sql.exec(
+        `INSERT INTO search_docs (note_path, namespace, kind, text, cites_json, cites_text, checked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        entry.note_path,
+        entry.namespace,
+        entry.kind,
+        entry.text,
+        JSON.stringify(entry.cites),
+        entry.cites.join(" "),
+        entry.checked_at,
+      );
+    }
+  }
+
+  private backfillSearchIndexIfEmpty(): void {
+    const existingSearchDocs = Number(
+      this.sql.exec("SELECT COUNT(*) AS n FROM search_docs").one().n ?? 0,
+    );
+    if (existingSearchDocs > 0) return;
+
+    const noteRows = this.sql
+      .exec<{ path: string; namespace: string | null }>("SELECT path, namespace FROM notes")
+      .toArray();
+    for (const note of noteRows) {
+      const latest = this.sql
+        .exec<CheckRow>(
+          "SELECT * FROM checks WHERE note_path = ? ORDER BY checked_at DESC, rowid DESC LIMIT 1",
+          note.path,
+        )
+        .toArray()[0];
+      if (!latest) continue;
+      try {
+        const report = JSON.parse(latest.report_json) as {
+          claims?: ClaimNodeReport[];
+          assumptions?: string[];
+        };
+        this.reindexNoteSearch(note.path, note.namespace, report, latest.checked_at);
+      } catch {
+        // Ignore malformed historical check payloads during backfill.
+      }
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -216,8 +311,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
       if (request.method === "GET" && path === "/notes") {
         return await this.handleGetNotes(url);
       }
-      if (request.method === "GET" && path === "/about") {
-        return await this.handleAbout(url);
+      if ((request.method === "GET" || request.method === "POST") && path === "/about") {
+        return await this.handleAbout(request, url);
+      }
+      if (request.method === "GET" && path === "/search") {
+        return await this.handleSearch(url);
       }
 
       if (path.startsWith("/notes/") && path.length > "/notes/".length) {
@@ -534,7 +632,10 @@ export class GroundedDomainDO extends DurableObject<Env> {
         const notePath = brief.id;
         const expectedGen = targetGen.get(notePath);
         const cur = this.sql
-          .exec<{ dirty_gen: number }>("SELECT dirty_gen FROM notes WHERE path = ?", notePath)
+          .exec<{ dirty_gen: number; namespace: string | null }>(
+            "SELECT dirty_gen, namespace FROM notes WHERE path = ?",
+            notePath,
+          )
           .toArray()[0];
         // Only record check and clear dirty if the note still exists at the same generation.
         if (!cur || expectedGen === undefined || cur.dirty_gen !== expectedGen) {
@@ -556,6 +657,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
           brief.report.duration_ms,
           now,
         );
+        this.reindexNoteSearch(notePath, cur.namespace, brief.report, now);
         this.sql.exec(
           "UPDATE notes SET dirty = 0 WHERE path = ? AND dirty_gen = ?",
           notePath,
@@ -1007,6 +1109,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
         report.duration_ms,
         now,
       );
+      this.reindexNoteSearch(notePath, inspection.namespace, report, now);
 
       const nsAffected = Boolean(prevNote?.namespace || inspection.namespace);
       const contentChanged = !prevNote || prevNote.content_sha256 !== body.content_sha256;
@@ -1035,45 +1138,78 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
   /**
    * Return only currently-verified claims and explicit (assume ...) statements
-   * about a witness URI or path prefix (plus drifted/unchecked note paths separately).
+   * about one or more witness URIs and/or path prefixes (plus drifted/unchecked
+   * note paths separately). Supports both `GET /about` (single or repeated `uri`
+   * / `prefix` query params) and `POST /about` (`{ uri?, prefix?, uris?, prefixes? }`).
    * Always repairs any dirty matching notes via single-flight `ensureFresh` first.
    */
-  private async handleAbout(url: URL): Promise<Response> {
-    const uri = url.searchParams.get("uri");
-    const prefix = url.searchParams.get("prefix");
+  private async handleAbout(request: Request, url: URL): Promise<Response> {
+    const uriList: string[] = [];
+    const prefixList: string[] = [];
+
+    if (request.method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as {
+        uri?: string;
+        prefix?: string;
+        uris?: unknown;
+        prefixes?: unknown;
+      };
+      if (typeof body.uri === "string" && body.uri.trim()) uriList.push(body.uri.trim());
+      if (Array.isArray(body.uris)) {
+        for (const u of body.uris) {
+          if (typeof u === "string" && u.trim()) uriList.push(u.trim());
+        }
+      }
+      if (typeof body.prefix === "string" && body.prefix.trim()) prefixList.push(body.prefix.trim());
+      if (Array.isArray(body.prefixes)) {
+        for (const p of body.prefixes) {
+          if (typeof p === "string" && p.trim()) prefixList.push(p.trim());
+        }
+      }
+    } else {
+      for (const u of url.searchParams.getAll("uri")) {
+        if (u.trim()) uriList.push(u.trim());
+      }
+      for (const p of url.searchParams.getAll("prefix")) {
+        if (p.trim()) prefixList.push(p.trim());
+      }
+    }
+
+    const uris = [...new Set(uriList)];
+    const prefixes = [...new Set(prefixList)];
+    const hasFilter = uris.length > 0 || prefixes.length > 0;
 
     const loadMatchingNotes = (): NoteRow[] => {
-      if (uri) {
-        return this.sql
-          .exec<NoteRow>(
-            `SELECT n.* FROM notes n
-             INNER JOIN edges e ON e.note_path = n.path
-             WHERE e.witness_uri = ?
-             ORDER BY n.path ASC`,
-            uri,
-          )
-          .toArray();
+      if (!hasFilter) {
+        return this.sql.exec<NoteRow>("SELECT * FROM notes ORDER BY path ASC").toArray();
       }
-      if (prefix) {
-        const likePattern = `${prefix}%`;
-        return this.sql
-          .exec<NoteRow>(
-            `SELECT DISTINCT n.* FROM notes n
-             INNER JOIN edges e ON e.note_path = n.path
-             WHERE e.witness_uri LIKE ? OR e.witness_prefix LIKE ?
-             ORDER BY n.path ASC`,
-            likePattern,
-            likePattern,
-          )
-          .toArray();
+      const clauses: string[] = [];
+      const params: unknown[] = [];
+      if (uris.length > 0) {
+        clauses.push(`e.witness_uri IN (${uris.map(() => "?").join(", ")})`);
+        params.push(...uris);
       }
-      return this.sql.exec<NoteRow>("SELECT * FROM notes ORDER BY path ASC").toArray();
+      for (const p of prefixes) {
+        clauses.push("(e.witness_uri LIKE ? OR e.witness_prefix LIKE ?)");
+        params.push(`${p}%`, `${p}%`);
+      }
+      return this.sql
+        .exec<NoteRow>(
+          `SELECT DISTINCT n.* FROM notes n
+           INNER JOIN edges e ON e.note_path = n.path
+           WHERE ${clauses.join(" OR ")}
+           ORDER BY n.path ASC`,
+          ...params,
+        )
+        .toArray();
     };
 
     let notes = loadMatchingNotes();
     await this.ensureFresh(notes.map((n) => n.path));
     notes = loadMatchingNotes();
 
+    const uriSet = new Set(uris);
+    const matchedUriSet = new Set<string>();
     const verifiedClaims: Array<{
       note_path: string;
       namespace: string | null;
@@ -1083,6 +1219,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
       checked_at: number;
     }> = [];
     const assumptions: Array<{ note_path: string; text: string }> = [];
+    const seenAssumptions = new Set<string>();
     const driftedNotes: Array<{ path: string; verdict: string; checked_at: number }> = [];
     const uncheckedNotePaths: string[] = [];
 
@@ -1116,11 +1253,12 @@ export class GroundedDomainDO extends DurableObject<Env> {
       for (const claim of report.claims ?? []) {
         if (claim.value !== "true" || claim.assumed) continue;
         const cites = claim.cites ?? [];
-        const matchesScope =
-          (!uri && !prefix) ||
-          (uri ? cites.includes(uri) : false) ||
-          (prefix ? cites.some((c) => c.startsWith(prefix)) : false);
+        const matchedByUri = cites.filter((c) => uriSet.has(c));
+        const matchedByPrefix =
+          prefixes.length > 0 && cites.some((c) => prefixes.some((p) => c.startsWith(p)));
+        const matchesScope = !hasFilter || matchedByUri.length > 0 || matchedByPrefix;
         if (matchesScope) {
+          for (const u of matchedByUri) matchedUriSet.add(u);
           verifiedClaims.push({
             note_path: note.path,
             namespace: note.namespace,
@@ -1134,18 +1272,146 @@ export class GroundedDomainDO extends DurableObject<Env> {
       }
       if (contributed > 0) {
         for (const text of report.assumptions ?? []) {
-          assumptions.push({ note_path: note.path, text });
+          const key = `${note.path}\0${text}`;
+          if (!seenAssumptions.has(key)) {
+            seenAssumptions.add(key);
+            assumptions.push({ note_path: note.path, text });
+          }
         }
       }
     }
 
     return Response.json({
-      ...(uri ? { uri } : {}),
-      ...(prefix ? { prefix } : {}),
+      ...(uris.length === 1 ? { uri: uris[0] } : {}),
+      ...(uris.length > 1 ? { uris } : {}),
+      ...(prefixes.length === 1 ? { prefix: prefixes[0] } : {}),
+      ...(prefixes.length > 1 ? { prefixes } : {}),
+      ...(uris.length > 0 ? { matched_uris: [...matchedUriSet].sort() } : {}),
       claims: verifiedClaims,
       assumptions,
       drifted_notes: driftedNotes,
       unchecked_note_paths: uncheckedNotePaths,
+    });
+  }
+
+  /**
+   * Native DO SQLite FTS5 BM25 search over live-verified claims, explicit
+   * assumptions, note paths, namespaces, and cited witness URIs.
+   * Keeps raw witness blobs completely out of DO SQLite while running
+   * `ensureFresh` on dirty notes in scope before querying.
+   */
+  private async handleSearch(url: URL): Promise<Response> {
+    const rawQuery = (url.searchParams.get("q") ?? url.searchParams.get("query") ?? "").trim();
+    if (!rawQuery) {
+      return Response.json({ error: "`q` query parameter is required" }, { status: 400 });
+    }
+    const ftsQuery = buildFts5Query(rawQuery);
+    if (!ftsQuery) {
+      return Response.json(
+        { error: "`q` must contain at least one searchable word or identifier" },
+        { status: 400 },
+      );
+    }
+
+    const kindParam = (url.searchParams.get("kind") ?? "all").trim().toLowerCase();
+    const kindFilter = kindParam === "claim" || kindParam === "assumption" ? kindParam : null;
+    const pathPrefix = normalizeDirPrefix(url.searchParams.get("path_prefix"));
+    const limitParam = Number(url.searchParams.get("limit") ?? 20);
+    const limit = Number.isFinite(limitParam) ? Math.min(Math.max(Math.trunc(limitParam), 1), 100) : 20;
+
+    if (url.searchParams.get("repair") !== "false") {
+      const dirtyRows = pathPrefix
+        ? this.sql
+            .exec<{ path: string }>(
+              "SELECT path FROM notes WHERE dirty = 1 AND path LIKE ?",
+              `${pathPrefix}%`,
+            )
+            .toArray()
+        : this.sql.exec<{ path: string }>("SELECT path FROM notes WHERE dirty = 1").toArray();
+      if (dirtyRows.length > 0) {
+        await this.ensureFresh(dirtyRows.map((r) => r.path));
+      }
+    }
+
+    const whereClauses = ["search_fts MATCH ?"];
+    const params: unknown[] = [ftsQuery];
+    if (kindFilter) {
+      whereClauses.push("d.kind = ?");
+      params.push(kindFilter);
+    }
+    if (pathPrefix) {
+      whereClauses.push("d.note_path LIKE ?");
+      params.push(`${pathPrefix}%`);
+    }
+    params.push(limit);
+
+    const rows = this.sql
+      .exec<{
+        note_path: string;
+        namespace: string;
+        kind: "claim" | "assumption";
+        text: string;
+        cites_json: string;
+        checked_at: number;
+        rank: number;
+        snippet: string;
+      }>(
+        `SELECT
+           d.note_path,
+           d.namespace,
+           d.kind,
+           d.text,
+           d.cites_json,
+           d.checked_at,
+           bm25(search_fts, 4.0, 1.5, 1.0, 2.0) AS rank,
+           snippet(search_fts, 0, '[', ']', '...', 24) AS snippet
+         FROM search_fts
+         INNER JOIN search_docs d ON d.id = search_fts.rowid
+         WHERE ${whereClauses.join(" AND ")}
+         ORDER BY rank ASC
+         LIMIT ?`,
+        ...params,
+      )
+      .toArray();
+
+    const hits = rows.map((row) => ({
+      kind: row.kind,
+      note_path: row.note_path,
+      namespace: row.namespace || null,
+      text: row.text,
+      snippet: row.snippet,
+      cites: JSON.parse(row.cites_json) as string[],
+      rank: Number(row.rank),
+      checked_at: row.checked_at,
+    }));
+
+    const driftedNotes = this.sql
+      .exec<{ path: string; verdict: string; checked_at: number }>(
+        `SELECT n.path, latest.verdict, latest.checked_at
+         FROM notes n
+         INNER JOIN (
+           SELECT note_path, verdict, checked_at
+           FROM (
+             SELECT note_path, verdict, checked_at,
+                    ROW_NUMBER() OVER (PARTITION BY note_path ORDER BY checked_at DESC, rowid DESC) AS rn
+             FROM checks
+           )
+           WHERE rn = 1
+         ) latest ON latest.note_path = n.path
+         WHERE latest.verdict != 'true'${pathPrefix ? " AND n.path LIKE ?" : ""}
+         ORDER BY n.path ASC`,
+        ...(pathPrefix ? [`${pathPrefix}%`] : []),
+      )
+      .toArray();
+
+    return Response.json({
+      query: rawQuery,
+      fts_query: ftsQuery,
+      ...(kindFilter ? { kind: kindFilter } : {}),
+      ...(pathPrefix ? { path_prefix: pathPrefix } : {}),
+      total_hits: hits.length,
+      hits,
+      drifted_notes: driftedNotes,
     });
   }
 
@@ -1230,6 +1496,13 @@ export class GroundedDomainDO extends DurableObject<Env> {
           row.path,
         )
         .toArray()[0];
+      const edges = this.sql
+        .exec<{ witness_uri: string }>(
+          "SELECT witness_uri FROM edges WHERE note_path = ? ORDER BY witness_uri ASC",
+          row.path,
+        )
+        .toArray()
+        .map((e) => e.witness_uri);
       const verdict = row.dirty === 1 ? "dirty" : (latest?.verdict ?? "unchecked");
       return {
         ...row,
@@ -1238,6 +1511,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
         drifted: verdict !== "true" && verdict !== "unchecked" && verdict !== "dirty",
         verified_claims: latest?.verified_claims ?? null,
         checked_at: latest?.checked_at ?? null,
+        edges,
       };
     });
 
@@ -1335,6 +1609,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
     }
     // Immutable R2 blobs are intentionally retained for historical checks auditability.
     this.sql.exec("DELETE FROM edges WHERE note_path = ?", notePath);
+    this.sql.exec("DELETE FROM search_docs WHERE note_path = ?", notePath);
     this.sql.exec("DELETE FROM notes WHERE path = ?", notePath);
     const dirtiedNotePaths = existing.namespace ? this.dirtyDependentNotes(notePath) : [];
     return Response.json({
@@ -1394,6 +1669,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
     const body = (await request.json().catch(() => ({}))) as {
       witness_uri?: string;
       witness_prefix?: string;
+      witness_prefixes?: string[];
       note_path?: string;
       path_prefix?: string;
       uris?: string[];
@@ -1427,14 +1703,28 @@ export class GroundedDomainDO extends DurableObject<Env> {
           cutoff,
         )
         .toArray();
-    } else if (Array.isArray(body.uris) && body.uris.length > 0) {
-      const unique = [...new Set(body.uris)];
-      const placeholders = unique.map(() => "?").join(", ");
+    } else if (
+      (Array.isArray(body.uris) && body.uris.length > 0) ||
+      (Array.isArray(body.witness_prefixes) && body.witness_prefixes.length > 0)
+    ) {
+      const clauses: string[] = [];
+      const params: unknown[] = [];
+      if (Array.isArray(body.uris) && body.uris.length > 0) {
+        const unique = [...new Set(body.uris)];
+        clauses.push(`uri IN (${unique.map(() => "?").join(", ")})`);
+        params.push(...unique);
+      }
+      if (Array.isArray(body.witness_prefixes) && body.witness_prefixes.length > 0) {
+        for (const p of new Set(body.witness_prefixes)) {
+          clauses.push("uri LIKE ?");
+          params.push(`${p}%`);
+        }
+      }
       candidates = this.sql
         .exec<WitnessRow>(
           `SELECT * FROM witnesses
-           WHERE uri IN (${placeholders}) AND uri LIKE 'https://%' AND checked_at <= ?`,
-          ...unique,
+           WHERE (${clauses.join(" OR ")}) AND uri LIKE 'https://%' AND checked_at <= ?`,
+          ...params,
           cutoff,
         )
         .toArray();
