@@ -1354,7 +1354,6 @@ export class GroundedDomainDO extends DurableObject<Env> {
         cites_json: string;
         checked_at: number;
         rank: number;
-        snippet: string;
       }>(
         `SELECT
            d.note_path,
@@ -1363,8 +1362,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
            d.text,
            d.cites_json,
            d.checked_at,
-           bm25(search_fts, 4.0, 1.5, 1.0, 2.0) AS rank,
-           snippet(search_fts, 0, '[', ']', '...', 24) AS snippet
+           bm25(search_fts, 4.0, 1.5, 1.0, 2.0) AS rank
          FROM search_fts
          INNER JOIN search_docs d ON d.id = search_fts.rowid
          WHERE ${whereClauses.join(" AND ")}
@@ -1379,7 +1377,6 @@ export class GroundedDomainDO extends DurableObject<Env> {
       note_path: row.note_path,
       namespace: row.namespace || null,
       text: row.text,
-      snippet: row.snippet,
       cites: JSON.parse(row.cites_json) as string[],
       rank: Number(row.rank),
       checked_at: row.checked_at,

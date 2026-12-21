@@ -29,7 +29,7 @@
 (claim "GET and POST /about return assumptions from notes contributing verified claims, drifted_notes for notes whose latest verdict is not true, and unchecked_note_paths for notes with no check rows"
   (witness "../../src/domain-do.ts"))
 
-(claim "GET /search repairs dirty notes in scope via ensureFresh unless repair=false and queries SQLite FTS5 search_fts joined with search_docs using bm25 ranking and snippet extraction over verified claims and explicit assumptions"
+(claim "GET /search repairs dirty notes in scope via ensureFresh unless repair=false and queries SQLite FTS5 search_fts joined with search_docs using bm25 ranking over verified claims and explicit assumptions"
   (witness "../../src/domain-do.ts" "../../src/search.ts"))
 ```
 -->
