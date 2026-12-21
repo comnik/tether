@@ -6,13 +6,13 @@
     <title>tether ⊩ — Agents only read what’s still true</title>
     <meta
       name="description"
-      content="Compare shared agent memory without and with Tether. Catch bad claims before publish and stale memories on read."
+      content="Edit a source document and toggle Tether on or off to see how agents catch stale memories and keep downstream docs in sync."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
     />
     <style>
       :root {
@@ -22,17 +22,26 @@
         --dark: #0a0a0a;
         --accent: #ff5e1f;
         --accent-deep: #c44310;
+        --accent-soft: #ff9c6e;
         --glow: #fff1b8;
         --ink: #1e1e1e;
         --ink-soft: #666560;
-        --line: rgba(20, 20, 18, 0.14);
+        --line: rgba(20, 20, 18, 0.13);
         --line-strong: rgba(20, 20, 18, 0.28);
         --sans: 'Inter', system-ui, -apple-system, sans-serif;
         --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        --ease: cubic-bezier(0.23, 1, 0.32, 1);
         --paper-shadow:
           0 0 0 1px rgba(20, 20, 18, 0.06),
-          0 4px 16px -6px rgba(20, 20, 18, 0.1),
-          0 14px 34px -16px rgba(20, 20, 18, 0.18);
+          0 6px 20px -8px rgba(20, 20, 18, 0.1),
+          0 16px 36px -18px rgba(20, 20, 18, 0.16);
+        --grounded-shadow:
+          0 0 0 1.5px var(--accent),
+          0 8px 22px -8px rgba(255, 94, 31, 0.22),
+          0 18px 38px -18px rgba(20, 20, 18, 0.14);
+        --alert-shadow:
+          0 0 0 1.5px var(--dark),
+          0 8px 20px -8px rgba(20, 20, 18, 0.2);
       }
 
       *,
@@ -53,13 +62,22 @@
         grid-template-rows: auto 1fr auto;
         background-color: var(--ground);
         background-image:
-          linear-gradient(90deg, rgba(20, 20, 18, 0.045) 1px, transparent 1px),
-          linear-gradient(rgba(20, 20, 18, 0.045) 1px, transparent 1px);
+          linear-gradient(90deg, rgba(20, 20, 18, 0.044) 1px, transparent 1px),
+          linear-gradient(rgba(20, 20, 18, 0.044) 1px, transparent 1px);
         background-size: 44px 44px;
         color: var(--ink);
         font-family: var(--sans);
         -webkit-font-smoothing: antialiased;
         overflow-x: hidden;
+      }
+
+      /* Crisp custom geometric ⊩ (forces) mark */
+      .forces {
+        display: inline-block;
+        width: 0.92em;
+        height: 0.92em;
+        vertical-align: -0.1em;
+        flex-shrink: 0;
       }
 
       /* ── Top bar ──────────────────────────────────────────────── */
@@ -68,14 +86,15 @@
         align-items: center;
         justify-content: space-between;
         gap: 16px;
-        padding: 12px clamp(16px, 4vw, 48px);
+        padding: 12px clamp(16px, 3.6vw, 48px);
         border-bottom: 1px solid var(--line);
+        background: rgba(247, 246, 243, 0.78);
       }
 
       .brand {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
+        gap: 9px;
         text-decoration: none;
         color: var(--ink);
         font-size: 18px;
@@ -84,10 +103,10 @@
         white-space: nowrap;
       }
 
-      .brand span {
-        font-family: var(--mono);
-        font-weight: 500;
+      .brand .forces {
         color: var(--accent);
+        width: 15px;
+        height: 15px;
       }
 
       .cta-group {
@@ -123,10 +142,16 @@
       }
 
       .btn:focus-visible,
-      .chapter:focus-visible,
-      .ctrl-btn:focus-visible {
+      .tether-switch:focus-visible,
+      .preset-btn:focus-visible,
+      .val-input:focus-visible {
         outline: 2px solid var(--accent);
         outline-offset: 2px;
+      }
+
+      .ctrl-btn:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
       }
 
       .btn-secondary {
@@ -150,29 +175,33 @@
         border-color: var(--accent-deep);
       }
 
-      /* ── Main full-viewport stage ─────────────────────────────── */
+      /* ── Main layout ──────────────────────────────────────────── */
       .main {
         display: flex;
         flex-direction: column;
-        justify-content: center;
         width: 100%;
       }
 
       .intro {
         width: 100%;
-        max-width: 1320px;
+        max-width: 1344px;
         margin: 0 auto;
-        padding: clamp(18px, 3vh, 28px) clamp(16px, 4vw, 48px) clamp(14px, 2.2vh, 22px);
-        display: grid;
-        grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.7fr);
-        gap: 12px 40px;
-        align-items: end;
+        padding: clamp(22px, 3.8vh, 40px) clamp(16px, 3.6vw, 48px) clamp(18px, 3vh, 28px);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 18px 36px;
+      }
+
+      .headline-wrap {
+        max-width: 820px;
       }
 
       h1 {
         margin: 0;
-        font-size: clamp(1.55rem, 2.7vw, 2.35rem);
-        line-height: 1.05;
+        font-size: clamp(1.36rem, 2.08vw, 2.02rem);
+        line-height: 1.09;
         font-weight: 700;
         letter-spacing: -0.032em;
       }
@@ -182,94 +211,133 @@
         color: var(--accent);
       }
 
-      .narration {
-        margin: 0;
-        font-size: 14px;
+      .subtitle {
+        margin: 10px 0 0;
+        font-size: 14.5px;
         line-height: 1.48;
         color: var(--ink-soft);
       }
 
-      .narration strong {
-        color: var(--ink);
-        font-weight: 500;
-      }
-
-      /* ── Stacked comparison lanes ─────────────────────────────── */
-      .lanes {
+      /* ── Big Tether Switch ────────────────────────────────────── */
+      .switch-panel {
         display: flex;
         flex-direction: column;
-        width: 100%;
+        align-items: flex-end;
+        gap: 8px;
+        flex-shrink: 0;
       }
 
-      .lane {
-        width: 100%;
-        border-top: 1px solid var(--line);
+      .tether-switch {
+        position: relative;
+        appearance: none;
+        display: inline-grid;
+        grid-template-columns: 1fr 1fr;
+        align-items: stretch;
+        padding: 0;
+        border: 1.5px solid var(--dark);
+        background: var(--surface);
+        box-shadow: var(--paper-shadow);
+        cursor: pointer;
+        border-radius: 0;
+        transition:
+          border-color 180ms ease,
+          box-shadow 180ms ease;
       }
 
-      .lane-without {
-        opacity: 0.92;
+      .tether-switch[aria-checked='true'] {
+        border-color: var(--accent);
+        box-shadow:
+          0 0 0 1px rgba(255, 94, 31, 0.2),
+          0 8px 22px -8px rgba(255, 94, 31, 0.28);
       }
 
-      .lane-with {
-        border-top: 2px solid var(--accent);
-        background: linear-gradient(
-          180deg,
-          rgba(255, 94, 31, 0.055) 0%,
-          rgba(255, 241, 184, 0.14) 100%
-        );
-        border-bottom: 1px solid rgba(255, 94, 31, 0.25);
-      }
-
-      .lane-inner {
-        width: 100%;
-        max-width: 1320px;
-        margin: 0 auto;
-        padding: clamp(12px, 2vh, 18px) clamp(16px, 4vw, 48px) clamp(14px, 2vh, 18px);
-      }
-
-      .lane-with .lane-inner {
-        padding-bottom: clamp(44px, 5.8vh, 56px);
-      }
-
-      .lane-head {
-        display: flex;
+      .switch-half {
+        display: inline-flex;
         align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        margin-bottom: 10px;
+        justify-content: center;
+        gap: 7px;
+        min-width: 146px;
+        height: 48px;
+        padding: 0 18px;
         font-family: var(--mono);
-        font-size: 11px;
+        font-size: 12px;
         font-weight: 500;
         text-transform: uppercase;
         letter-spacing: 0.06em;
-      }
-
-      .lane-label {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
         color: var(--ink-soft);
+        background: transparent;
+        transition:
+          background-color 180ms ease,
+          color 180ms ease;
       }
 
-      .lane-with .lane-label {
+      .switch-half + .switch-half {
+        border-left: 1px solid var(--line);
+      }
+
+      .tether-switch[aria-checked='false'] .switch-off {
+        background: var(--dark);
+        color: #ffffff;
+      }
+
+      .tether-switch[aria-checked='true'] .switch-on {
         background: var(--accent);
         color: #ffffff;
-        padding: 3px 9px;
       }
 
-      .lane-status {
-        color: var(--ink-soft);
+      .tether-switch[aria-checked='false']:hover .switch-on {
+        color: var(--ink);
+        background: rgba(255, 94, 31, 0.08);
+      }
+
+      .tether-switch[aria-checked='true']:hover .switch-off {
+        color: var(--ink);
+        background: rgba(20, 20, 18, 0.05);
+      }
+
+      .switch-caption {
+        font-family: var(--mono);
         font-size: 10.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ink-soft);
       }
 
-      .lane-status[data-tone='alert'] {
-        color: var(--dark);
-        font-weight: 500;
-      }
-
-      .lane-status[data-tone='grounded'] {
+      .switch-caption[data-on='true'] {
         color: var(--accent-deep);
-        font-weight: 500;
+      }
+
+      /* ── Interactive Blueprint Stage ──────────────────────────── */
+      .workspace-band {
+        flex: 1;
+        width: 100%;
+        border-top: 1px solid var(--line);
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        transition:
+          background 240ms ease,
+          border-color 240ms ease;
+      }
+
+      body[data-tether='on'] .workspace-band {
+        border-top: 2px solid var(--accent);
+        background: linear-gradient(
+          180deg,
+          rgba(255, 94, 31, 0.048) 0%,
+          rgba(255, 241, 184, 0.13) 100%
+        );
+      }
+
+      body[data-tether='off'] .workspace-band {
+        background: rgba(242, 241, 236, 0.36);
+      }
+
+      .workspace-inner {
+        width: 100%;
+        max-width: 1344px;
+        margin: 0 auto;
+        padding: clamp(22px, 3.6vh, 38px) clamp(16px, 3.6vw, 48px) clamp(26px, 4.4vh, 46px);
       }
 
       .stage {
@@ -287,80 +355,142 @@
         z-index: 1;
       }
 
+      @keyframes wire-flow {
+        to {
+          stroke-dashoffset: -48;
+        }
+      }
+
+      .wire-pulse {
+        animation: wire-flow 1.8s linear infinite;
+      }
+
       .docs {
         position: relative;
         z-index: 2;
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: clamp(28px, 5.5vw, 96px);
+        gap: clamp(86px, 7.6vw, 128px);
         align-items: stretch;
       }
 
-      .doc {
+      /* ── Artifact Base Card ───────────────────────────────────── */
+      .artifact {
         position: relative;
         display: flex;
         flex-direction: column;
         background: var(--surface-muted);
-        box-shadow: 0 0 0 1px rgba(20, 20, 18, 0.14);
-        min-height: 114px;
-        transition: box-shadow 220ms ease, background-color 220ms ease;
+        box-shadow: 0 0 0 1px rgba(20, 20, 18, 0.15);
+        min-height: 292px;
+        transition:
+          box-shadow 200ms ease,
+          background-color 200ms ease;
       }
 
-      .lane-with .doc {
+      body[data-tether='on'] .artifact {
         background: var(--surface);
         box-shadow: var(--paper-shadow);
-        min-height: 132px;
       }
 
-      .doc[data-state='grounded'] {
-        box-shadow:
-          0 0 0 1.5px var(--accent),
-          0 6px 18px -6px rgba(255, 94, 31, 0.2),
-          0 16px 34px -16px rgba(20, 20, 18, 0.16);
+      .artifact[data-state='grounded'] {
+        background: var(--surface);
+        box-shadow: var(--grounded-shadow);
       }
 
-      .doc[data-state='blocked'],
-      .doc[data-state='drifted'] {
-        box-shadow:
-          0 0 0 1.5px var(--dark),
-          0 6px 18px -6px rgba(20, 20, 18, 0.18);
+      .artifact[data-state='blocked'],
+      .artifact[data-state='drifted'],
+      .artifact[data-state='wrong'] {
+        box-shadow: var(--alert-shadow);
       }
 
-      .doc-head {
+      .artifact .corner {
+        position: absolute;
+        width: 9px;
+        height: 9px;
+        border-color: var(--accent);
+        border-style: solid;
+        border-width: 0;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 200ms ease;
+      }
+
+      .artifact[data-state='grounded'] .corner {
+        opacity: 1;
+      }
+
+      .c-tl { top: -2px; left: -2px; border-top-width: 2px; border-left-width: 2px; }
+      .c-tr { top: -2px; right: -2px; border-top-width: 2px; border-right-width: 2px; }
+      .c-bl { bottom: -2px; left: -2px; border-bottom-width: 2px; border-left-width: 2px; }
+      .c-br { bottom: -2px; right: -2px; border-bottom-width: 2px; border-right-width: 2px; }
+
+      @keyframes reject-nudge {
+        0%, 100% { transform: translateX(0); }
+        24% { transform: translateX(-4px); }
+        58% { transform: translateX(3px); }
+      }
+
+      .artifact.pulse-reject {
+        animation: reject-nudge 320ms ease-out;
+      }
+
+      @keyframes source-glow {
+        0% { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px rgba(255, 241, 184, 0.75); }
+        100% { box-shadow: var(--paper-shadow); }
+      }
+
+      .artifact.pulse-update {
+        animation: source-glow 650ms ease-out;
+      }
+
+      .art-head {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        padding: 7px 12px;
+        padding: 9px 14px;
         border-bottom: 1px solid var(--line);
         font-family: var(--mono);
         font-size: 10.5px;
         font-weight: 500;
         text-transform: uppercase;
-        letter-spacing: 0.04em;
+        letter-spacing: 0.045em;
       }
 
-      .doc-name {
+      .art-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
         color: var(--ink);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
 
+      .art-kind {
+        color: var(--ink-soft);
+        font-size: 9.5px;
+      }
+
       .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
         flex-shrink: 0;
         font-family: var(--mono);
         font-size: 9.5px;
         font-weight: 500;
         text-transform: uppercase;
         letter-spacing: 0.05em;
-        padding: 2px 6px;
+        padding: 2px 7px;
         border: 1px solid var(--line-strong);
+        background: transparent;
         color: var(--ink-soft);
+        white-space: nowrap;
         transition:
-          background-color 180ms ease,
-          color 180ms ease,
-          border-color 180ms ease;
+          background-color 160ms ease,
+          color 160ms ease,
+          border-color 160ms ease;
       }
 
       .badge[data-tone='grounded'] {
@@ -383,114 +513,466 @@
         color: var(--ink);
       }
 
-      .doc-body {
+      .art-body {
         flex: 1;
-        padding: 12px 12px 10px;
         display: flex;
         flex-direction: column;
-        gap: 6px;
       }
 
-      .lane-with .doc-body {
-        padding: 14px 14px 12px;
-        gap: 8px;
-      }
-
-      .doc-line {
-        margin: 0;
-        font-size: 14.5px;
-        line-height: 1.42;
-        color: var(--ink);
-      }
-
-      .lane-with .doc-line {
-        font-size: 15.5px;
-      }
-
-      .val {
-        display: inline;
-        padding: 1px 4px;
-        font-family: var(--mono);
-        font-size: 0.9em;
-        font-weight: 500;
-        transition:
-          background-color 200ms ease,
-          color 200ms ease;
-      }
-
-      .val[data-tone='glow'] {
-        background: var(--glow);
-        color: var(--ink);
-      }
-
-      .val[data-tone='error'] {
-        background: var(--dark);
-        color: #ffffff;
-        text-decoration: line-through;
-      }
-
-      .val[data-tone='bad'] {
-        background: var(--dark);
-        color: #ffffff;
-      }
-
-      .val[data-tone='ok'] {
-        background: rgba(255, 94, 31, 0.14);
-        color: var(--accent-deep);
-      }
-
-      .val[data-tone='stale'] {
-        background: rgba(20, 20, 18, 0.09);
-        color: var(--ink-soft);
-        text-decoration: line-through;
-      }
-
-      .doc-meta {
+      .art-foot {
         margin-top: auto;
-        padding-top: 7px;
+        padding: 8px 14px;
         border-top: 1px solid var(--line);
         font-family: var(--mono);
-        font-size: 10.5px;
+        font-size: 10px;
         line-height: 1.35;
         color: var(--ink-soft);
-        min-height: 1.4em;
+        min-height: 32px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background: rgba(20, 20, 18, 0.018);
+        transition:
+          background-color 180ms ease,
+          color 180ms ease,
+          border-color 180ms ease;
       }
 
-      .doc-meta[data-tone='alert'] {
+      .art-foot[data-tone='alert'] {
         color: var(--dark);
-        border-top-color: rgba(10, 10, 10, 0.55);
+        border-top-color: rgba(10, 10, 10, 0.25);
+        background: rgba(10, 10, 10, 0.05);
         font-weight: 500;
       }
 
-      .doc-meta[data-tone='grounded'] {
+      .art-foot[data-tone='grounded'] {
         color: var(--accent-deep);
-        border-top-color: rgba(255, 94, 31, 0.6);
+        border-top-color: rgba(255, 94, 31, 0.34);
+        background: rgba(255, 94, 31, 0.055);
         font-weight: 500;
       }
 
-      /* Wire labels */
-      .edge-label {
-        position: absolute;
-        z-index: 3;
-        transform: translate(-50%, -50%);
+      /* ── Artifact 1: Stylized Markdown File ───────────────────── */
+      .md-body {
+        padding: 14px 14px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        font-family: var(--mono);
+        font-size: 12px;
+        line-height: 1.65;
+      }
+
+      .md-lines {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .md-row {
+        display: grid;
+        grid-template-columns: 20px 1fr;
+        gap: 10px;
+        align-items: baseline;
+      }
+
+      .md-ln {
+        font-size: 10px;
+        color: rgba(20, 20, 18, 0.32);
+        user-select: none;
+        text-align: right;
+      }
+
+      .md-h1 {
+        font-weight: 600;
+        color: var(--ink);
+        font-size: 13px;
+      }
+
+      .md-hash {
+        color: var(--accent);
+        margin-right: 4px;
+      }
+
+      .md-muted {
+        color: var(--ink-soft);
+      }
+
+      .md-claim-row {
+        padding: 5px 0;
+        align-items: center;
+      }
+
+      .edit-label-row {
+        margin-top: auto;
+        padding-top: 8px;
+        border-top: 1px dashed var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .edit-hint {
+        font-family: var(--mono);
+        font-size: 9.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--ink-soft);
+      }
+
+      .presets {
+        display: inline-flex;
+        border: 1px solid var(--line-strong);
+        background: var(--surface);
+      }
+
+      .preset-btn {
+        appearance: none;
+        border: 0;
+        border-right: 1px solid var(--line);
+        background: transparent;
+        padding: 4px 8px;
+        font-family: var(--mono);
+        font-size: 10px;
+        font-weight: 500;
+        color: var(--ink-soft);
+        cursor: pointer;
+        transition:
+          background-color 140ms ease,
+          color 140ms ease;
+      }
+
+      .preset-btn:last-child {
+        border-right: 0;
+      }
+
+      .preset-btn:hover {
+        color: var(--ink);
+        background: rgba(20, 20, 18, 0.05);
+      }
+
+      .preset-btn[aria-pressed='true'] {
+        background: var(--ink);
+        color: #ffffff;
+      }
+
+      body[data-tether='on'] .preset-btn[aria-pressed='true'] {
+        background: var(--accent);
+        color: #ffffff;
+      }
+
+      /* Inline restricted editable numeric field */
+      .val-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        vertical-align: baseline;
+      }
+
+      .val-input {
+        width: 58px;
         padding: 2px 6px;
-        background: var(--ground);
+        border: 1px solid var(--accent);
+        border-radius: 0;
+        background: var(--glow);
+        color: var(--ink);
+        font-family: var(--mono);
+        font-size: 12.5px;
+        font-weight: 500;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+        transition:
+          background-color 160ms ease,
+          border-color 160ms ease,
+          color 160ms ease;
+      }
+
+      .val-input:hover {
+        border-color: var(--accent-deep);
+      }
+
+      .val-input[data-tone='ok'] {
+        background: rgba(255, 94, 31, 0.13);
+        border-color: rgba(255, 94, 31, 0.5);
+        color: var(--accent-deep);
+      }
+
+      .val-input[data-tone='stale'] {
+        background: rgba(20, 20, 18, 0.08);
+        border-color: var(--dark);
+        color: var(--ink-soft);
+        text-decoration: line-through;
+      }
+
+      .val-input[data-tone='bad'],
+      .val-input[data-tone='blocked'] {
+        background: var(--dark);
+        border-color: var(--dark);
+        color: #ffffff;
+      }
+
+      .val-input[data-tone='blocked'] {
+        text-decoration: line-through;
+      }
+
+      .val-input[data-tone='neutral'] {
+        background: rgba(20, 20, 18, 0.06);
+        border-color: var(--line-strong);
+        color: var(--ink);
+      }
+
+      .val-unit {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--ink-soft);
+      }
+
+      /* ── Artifact 2: Stylized Launch Blogpost ─────────────────── */
+      .blog-body {
+        padding: 16px 16px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .blog-kicker {
         font-family: var(--mono);
         font-size: 9.5px;
         font-weight: 500;
         text-transform: uppercase;
-        letter-spacing: 0.05em;
+        letter-spacing: 0.06em;
+        color: var(--ink-soft);
+      }
+
+      .blog-title {
+        margin: 0;
+        font-size: 19px;
+        line-height: 1.15;
+        font-weight: 700;
+        letter-spacing: -0.028em;
+        color: var(--ink);
+      }
+
+      .blog-copy {
+        margin: 0;
+        font-size: 13.5px;
+        line-height: 1.58;
+        color: var(--ink);
+      }
+
+      .blog-copy .val-input {
+        width: 56px;
+        padding: 1px 5px;
+        font-size: 12px;
+      }
+
+      .blog-copy .val-unit {
+        font-size: 11.5px;
+      }
+
+      .blog-cite {
+        margin-top: auto;
+        padding: 7px 10px;
+        border-left: 2px solid var(--line-strong);
+        background: rgba(20, 20, 18, 0.025);
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--ink-soft);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .blog-cite[data-tone='grounded'] {
+        border-left-color: var(--accent);
+        background: rgba(255, 94, 31, 0.05);
+        color: var(--accent-deep);
+      }
+
+      .blog-cite[data-tone='alert'] {
+        border-left-color: var(--dark);
+        background: rgba(10, 10, 10, 0.05);
+        color: var(--dark);
+      }
+
+      /* ── Artifact 3: Stylized Product Landing Page ────────────── */
+      .lp-body {
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .lp-nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 14px;
+        border-bottom: 1px solid var(--line);
+        font-family: var(--mono);
+        font-size: 9.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--ink-soft);
+      }
+
+      .lp-logo {
+        font-family: var(--sans);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        text-transform: none;
+        color: var(--ink);
+      }
+
+      .lp-links {
+        display: flex;
+        gap: 10px;
+      }
+
+      .lp-content {
+        flex: 1;
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 12px;
+      }
+
+      .lp-tier {
+        border: 1px solid var(--line-strong);
+        background: rgba(247, 246, 243, 0.65);
+        padding: 12px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        transition:
+          border-color 180ms ease,
+          background-color 180ms ease;
+      }
+
+      .artifact[data-state='grounded'] .lp-tier {
+        border-color: rgba(255, 94, 31, 0.35);
+        background: #ffffff;
+      }
+
+      .lp-tier-top {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        font-family: var(--mono);
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--ink-soft);
+      }
+
+      .lp-price {
+        color: var(--ink);
+        font-weight: 500;
+      }
+
+      .lp-metric {
+        display: flex;
+        align-items: baseline;
+        gap: 7px;
+      }
+
+      .lp-num {
+        font-family: var(--sans);
+        font-size: 32px;
+        line-height: 1;
+        font-weight: 700;
+        letter-spacing: -0.035em;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink);
+        transition: color 180ms ease;
+      }
+
+      .lp-num[data-tone='ok'] {
+        color: var(--accent);
+      }
+
+      .lp-num[data-tone='stale'] {
+        color: var(--ink-soft);
+        text-decoration: line-through;
+      }
+
+      .lp-num[data-tone='bad'] {
+        background: var(--dark);
+        color: #ffffff;
+        padding: 1px 6px;
+      }
+
+      .lp-unit {
+        font-family: var(--mono);
+        font-size: 11px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ink-soft);
+      }
+
+      .lp-cta-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 10px;
+        background: var(--ink);
+        color: #ffffff;
+        font-family: var(--mono);
+        font-size: 9.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+
+      .artifact[data-state='grounded'] .lp-cta-bar {
+        background: var(--accent);
+      }
+
+      /* ── Caret & Wire Labels ──────────────────────────────────── */
+      @keyframes caret-blink {
+        0%, 49% { opacity: 1; }
+        50%, 100% { opacity: 0; }
+      }
+
+      .caret {
+        display: inline-block;
+        width: 2px;
+        height: 0.9em;
+        margin-left: 2px;
+        vertical-align: -0.08em;
+        background: var(--accent);
+        animation: caret-blink 720ms steps(1) infinite;
+      }
+
+      .edge-label {
+        position: absolute;
+        z-index: 4;
+        transform: translate(-50%, -50%);
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 7px;
+        background: var(--ground);
+        border: 1px solid transparent;
+        font-family: var(--mono);
+        font-size: 9px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.045em;
         white-space: nowrap;
         pointer-events: none;
         opacity: 0;
         transition:
-          opacity 220ms ease,
-          color 180ms ease,
-          background-color 180ms ease;
-      }
-
-      .lane-with .edge-label {
-        background: #fdf6ec;
+          opacity 180ms ease,
+          color 160ms ease,
+          background-color 160ms ease,
+          border-color 160ms ease;
       }
 
       .edge-label.visible {
@@ -498,31 +980,42 @@
       }
 
       .edge-label[data-tone='muted'] {
+        background: var(--ground);
+        border-color: rgba(20, 20, 18, 0.22);
         color: var(--ink-soft);
       }
 
       .edge-label[data-tone='grounded'] {
         background: var(--accent);
+        border-color: var(--accent);
         color: #ffffff;
       }
 
       .edge-label[data-tone='alert'] {
         background: var(--dark);
+        border-color: var(--dark);
         color: #ffffff;
       }
 
-      /* Live cursors */
+      .mobile-edge {
+        display: none;
+      }
+
+      /* ── Live Bot Cursors ─────────────────────────────────────── */
       .cursor {
         position: absolute;
         top: 0;
         left: 0;
-        z-index: 10;
+        z-index: 12;
+        display: inline-flex;
+        align-items: flex-start;
+        gap: 3px;
         pointer-events: none;
         opacity: 0;
         transform: translate3d(0, 0, 0);
         transition:
-          transform 620ms cubic-bezier(0.23, 1, 0.32, 1),
-          opacity 220ms ease;
+          transform 520ms var(--ease),
+          opacity 200ms ease;
       }
 
       .cursor.visible {
@@ -533,88 +1026,79 @@
         display: block;
         width: 12px;
         height: 14px;
+        flex-shrink: 0;
       }
 
       .cursor-tag {
-        margin-left: 10px;
-        margin-top: -2px;
+        margin-top: 2px;
         display: inline-block;
-        padding: 1px 5px;
+        padding: 2px 6px;
         font-family: var(--mono);
         font-size: 9px;
         font-weight: 500;
         text-transform: uppercase;
         letter-spacing: 0.05em;
+        line-height: 1.25;
         color: #ffffff;
         white-space: nowrap;
       }
 
       .c-a .cursor-tag { background: var(--accent); }
       .c-b .cursor-tag { background: var(--dark); }
-      .c-c .cursor-tag { background: var(--ink-soft); }
 
-      /* ── Bottom chapter timeline ──────────────────────────────── */
-      .timeline {
+      /* ── Bottom Activity & Quick-Action Bar ───────────────────── */
+      .activity-bar {
+        position: sticky;
+        bottom: 0;
+        z-index: 20;
         display: grid;
         grid-template-columns: 1fr auto;
         align-items: stretch;
         border-top: 1px solid var(--line);
-        background: rgba(247, 246, 243, 0.94);
+        background: rgba(247, 246, 243, 0.96);
+        backdrop-filter: blur(8px);
       }
 
-      .chapters {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-      }
-
-      .chapter {
-        position: relative;
-        appearance: none;
-        background: transparent;
-        border: 0;
-        border-right: 1px solid var(--line);
-        padding: 12px clamp(12px, 2vw, 24px);
-        text-align: left;
-        cursor: pointer;
-        font-family: var(--mono);
-        font-size: 11px;
-        font-weight: 500;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        color: var(--ink-soft);
+      .activity-log {
         display: flex;
         align-items: center;
-        gap: 10px;
-        transition:
-          color 160ms ease,
-          background-color 160ms ease;
+        gap: 12px;
+        padding: 12px clamp(16px, 3.6vw, 48px);
+        font-size: 13px;
+        line-height: 1.4;
+        color: var(--ink-soft);
       }
 
-      .chapter:hover {
-        color: var(--ink);
-        background: rgba(20, 20, 18, 0.03);
+      .log-tag {
+        flex-shrink: 0;
+        font-family: var(--mono);
+        font-size: 10px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        padding: 2px 7px;
+        border: 1px solid var(--line-strong);
+        color: var(--ink-soft);
       }
 
-      .chapter[aria-selected='true'] {
-        color: var(--ink);
-      }
-
-      .chapter-num {
-        color: var(--accent);
-      }
-
-      .chapter-bar {
-        position: absolute;
-        left: 0;
-        top: -1px;
-        height: 2px;
-        width: 100%;
+      .log-tag[data-tone='grounded'] {
+        border-color: var(--accent);
         background: var(--accent);
-        transform-origin: left center;
-        transform: scaleX(0);
+        color: #ffffff;
       }
 
-      .controls {
+      .log-tag[data-tone='alert'] {
+        border-color: var(--dark);
+        background: var(--dark);
+        color: #ffffff;
+      }
+
+      .log-text strong {
+        color: var(--ink);
+        font-weight: 500;
+      }
+
+      .quick-actions {
         display: flex;
         align-items: stretch;
       }
@@ -624,15 +1108,18 @@
         background: transparent;
         border: 0;
         border-left: 1px solid var(--line);
-        padding: 0 20px;
+        padding: 0 18px;
         font-family: var(--mono);
-        font-size: 11px;
+        font-size: 10.5px;
         font-weight: 500;
         text-transform: uppercase;
         letter-spacing: 0.05em;
         color: var(--ink);
+        white-space: nowrap;
         cursor: pointer;
-        transition: background-color 160ms ease;
+        transition:
+          background-color 160ms ease,
+          color 160ms ease;
       }
 
       .ctrl-btn:hover {
@@ -640,24 +1127,52 @@
       }
 
       /* ── Responsive ───────────────────────────────────────────── */
+      @media (max-width: 1220px) {
+        .art-kind {
+          display: none;
+        }
+      }
+
+      @media (max-width: 1120px) {
+        .docs {
+          gap: clamp(72px, 6.8vw, 96px);
+        }
+
+        .switch-half {
+          min-width: 130px;
+          height: 44px;
+          padding: 0 14px;
+          font-size: 11px;
+        }
+      }
+
       @media (max-width: 960px) {
         .intro {
-          grid-template-columns: 1fr;
-          gap: 8px;
+          flex-direction: column;
+          align-items: flex-start;
+        }
+
+        .switch-panel {
+          align-items: flex-start;
+          width: 100%;
+        }
+
+        .tether-switch {
+          width: 100%;
+          max-width: 340px;
+        }
+
+        .switch-half {
+          min-width: 0;
         }
 
         .docs {
           grid-template-columns: 1fr;
-          gap: 12px;
+          gap: 0;
         }
 
-        .doc,
-        .lane-with .doc {
+        .artifact {
           min-height: 0;
-        }
-
-        .lane-with .lane-inner {
-          padding-bottom: 20px;
         }
 
         .wires,
@@ -666,21 +1181,77 @@
           display: none;
         }
 
-        .timeline {
+        .mobile-edge {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 7px 0 7px 16px;
+          font-family: var(--mono);
+          font-size: 9.5px;
+          font-weight: 500;
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
+          color: var(--ink-soft);
+        }
+
+        .mobile-edge .m-line {
+          width: 1px;
+          height: 18px;
+          background: rgba(20, 20, 18, 0.24);
+          flex-shrink: 0;
+        }
+
+        .mobile-edge[data-tone='grounded'] .m-line {
+          width: 2px;
+          background: var(--accent);
+        }
+
+        .mobile-edge[data-tone='alert'] .m-line {
+          width: 2px;
+          background: var(--dark);
+        }
+
+        .mobile-edge .m-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 2px 7px;
+          border: 1px solid rgba(20, 20, 18, 0.2);
+          background: var(--ground);
+          color: var(--ink-soft);
+        }
+
+        .mobile-edge[data-tone='grounded'] .m-pill {
+          background: var(--accent);
+          border-color: var(--accent);
+          color: #ffffff;
+        }
+
+        .mobile-edge[data-tone='alert'] .m-pill {
+          background: var(--dark);
+          border-color: var(--dark);
+          color: #ffffff;
+        }
+
+        .activity-bar {
           grid-template-columns: 1fr;
         }
 
-        .chapters {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
+        .activity-log {
+          padding: 10px 16px;
+          border-bottom: 1px solid var(--line);
+          font-size: 12px;
         }
 
-        .chapter {
-          border-bottom: 1px solid var(--line);
+        .quick-actions {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
         }
 
         .ctrl-btn {
-          height: 44px;
-          flex: 1;
+          height: 40px;
+          padding: 0 8px;
+          font-size: 9.5px;
           border-left: 0;
         }
 
@@ -703,28 +1274,39 @@
           padding: 0 10px;
           font-size: 10.5px;
         }
-
-        .chapter {
-          font-size: 10px;
-          padding: 11px 12px;
-        }
       }
 
       @media (prefers-reduced-motion: reduce) {
         .cursor,
-        .doc,
+        .artifact,
+        .artifact .corner,
+        .art-foot,
         .badge,
-        .val,
+        .val-input,
         .edge-label,
-        .btn {
+        .btn,
+        .tether-switch,
+        .switch-half {
           transition: none;
+        }
+
+        .wire-pulse,
+        .caret,
+        .artifact.pulse-reject,
+        .artifact.pulse-update {
+          animation: none;
         }
       }
     </style>
   </head>
-  <body>
+  <body data-tether="on">
     <header class="topbar">
-      <a class="brand" href="https://github.com/comnik/tether">tether <span>⊩</span></a>
+      <a class="brand" href="https://github.com/comnik/tether" aria-label="tether ⊩">
+        tether
+        <svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
+        </svg>
+      </a>
       <nav class="cta-group" aria-label="Primary actions">
         <a class="btn btn-secondary" href="https://github.com/comnik/tether">View repository</a>
         <a
@@ -736,708 +1318,895 @@
     </header>
 
     <main class="main">
-      <section class="intro" aria-label="The problem tether solves">
-        <h1>
-          Agents don’t have to trust each other’s recollections.<br />
-          <em>They only read what’s still true.</em>
-        </h1>
-        <p class="narration" id="narration"></p>
+      <section class="intro" aria-label="Interactive memory drift demo">
+        <div class="headline-wrap">
+          <h1>
+            Agents don’t have to trust each other’s recollections.<br />
+            <em>They only read what’s still true.</em>
+          </h1>
+          <p class="subtitle">
+            Edit the rate limit in <strong>changelog.md</strong> or try introducing a mismatch in the blogpost, then flip Tether on or off to see what the bots do.
+          </p>
+        </div>
+
+        <div class="switch-panel">
+          <button
+            class="tether-switch"
+            id="tether-switch"
+            type="button"
+            role="switch"
+            aria-checked="true"
+            aria-label="Enable or disable Tether"
+          >
+            <span class="switch-half switch-off">Tether off</span>
+            <span class="switch-half switch-on">
+              <svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
+              </svg>
+              Tether on
+            </span>
+          </button>
+          <div class="switch-caption" id="switch-caption" data-on="true">
+            Bots catch drift and block mismatched claims
+          </div>
+        </div>
       </section>
 
-      <div class="lanes">
-        <!-- ── Lane 1: WITHOUT TETHER ───────────────────────────── -->
-        <section class="lane lane-without" aria-label="Without Tether">
-          <div class="lane-inner">
-            <div class="lane-head">
-              <span class="lane-label">Without Tether</span>
-              <span class="lane-status" id="status-wo"></span>
+      <section class="workspace-band" aria-label="Connected release artifacts">
+        <div class="workspace-inner">
+          <div class="stage" id="stage">
+            <svg class="wires" id="wires" aria-hidden="true"></svg>
+
+            <div class="docs">
+              <!-- ── Artifact 1: Stylized Markdown Changelog ──────── -->
+              <article class="artifact" id="art-source" data-state="grounded">
+                <b class="corner c-tl" aria-hidden="true"></b>
+                <b class="corner c-tr" aria-hidden="true"></b>
+                <b class="corner c-bl" aria-hidden="true"></b>
+                <b class="corner c-br" aria-hidden="true"></b>
+                <div class="art-head">
+                  <span class="art-title">changelog.md <span class="art-kind">/ markdown</span></span>
+                  <span class="badge" id="badge-source" data-tone="grounded">Witness</span>
+                </div>
+                <div class="art-body md-body">
+                  <div class="md-lines">
+                    <div class="md-row">
+                      <span class="md-ln">01</span>
+                      <span class="md-h1"><span class="md-hash">#</span>v2.4 Release</span>
+                    </div>
+                    <div class="md-row">
+                      <span class="md-ln">02</span>
+                      <span class="md-muted"><span class="md-hash">##</span>Pro plan limits</span>
+                    </div>
+                    <div class="md-row md-claim-row">
+                      <span class="md-ln">03</span>
+                      <span>
+                        - Rate limit:
+                        <span class="val-wrap">
+                          <input
+                            class="val-input"
+                            id="input-source"
+                            type="text"
+                            inputmode="numeric"
+                            maxlength="5"
+                            value="100"
+                            aria-label="Edit changelog rate limit in requests per minute"
+                          />
+                          <span class="val-unit">req/min</span>
+                        </span>
+                      </span>
+                    </div>
+                    <div class="md-row">
+                      <span class="md-ln">04</span>
+                      <span class="md-muted">- Burst window: 60s</span>
+                    </div>
+                    <div class="md-row">
+                      <span class="md-ln">05</span>
+                      <span class="md-muted">- Streaming responses enabled</span>
+                    </div>
+                  </div>
+
+                  <div class="edit-label-row">
+                    <span class="edit-hint">Edit or pick limit</span>
+                    <div class="presets" role="group" aria-label="Rate limit presets">
+                      <button class="preset-btn" type="button" data-val="100" aria-pressed="true">100</button>
+                      <button class="preset-btn" type="button" data-val="250" aria-pressed="false">250</button>
+                      <button class="preset-btn" type="button" data-val="500" aria-pressed="false">500</button>
+                      <button class="preset-btn" type="button" data-val="1000" aria-pressed="false">1,000</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="art-foot" id="foot-source" data-tone="grounded">
+                  <span id="foot-source-text">Live witness cited by downstream docs</span>
+                </div>
+              </article>
+
+              <div class="mobile-edge" id="me-12" aria-hidden="true"></div>
+
+              <!-- ── Artifact 2: Stylized Launch Blogpost ─────────── -->
+              <article class="artifact" id="art-blog" data-state="grounded">
+                <b class="corner c-tl" aria-hidden="true"></b>
+                <b class="corner c-tr" aria-hidden="true"></b>
+                <b class="corner c-bl" aria-hidden="true"></b>
+                <b class="corner c-br" aria-hidden="true"></b>
+                <div class="art-head">
+                  <span class="art-title">launch-post <span class="art-kind">/ blogpost</span></span>
+                  <span class="badge" id="badge-blog" data-tone="grounded">Grounded</span>
+                </div>
+                <div class="art-body blog-body">
+                  <div class="blog-kicker">Release announcement — maintained by Bot A</div>
+                  <h2 class="blog-title">Introducing v2.4 for Pro teams</h2>
+                  <p class="blog-copy">
+                    Today we’re shipping v2.4 with streaming responses and a Pro rate limit of
+                    <span class="val-wrap">
+                      <input
+                        class="val-input"
+                        id="input-blog"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="5"
+                        value="100"
+                        data-tone="ok"
+                        aria-label="Edit blogpost rate limit to simulate a claim mismatch"
+                      />
+                      <span class="val-unit">req/min</span>
+                    </span>
+                    for every workspace.
+                  </p>
+                  <div class="blog-cite" id="blog-cite" data-tone="grounded">
+                    <span id="blog-cite-text">Witness: changelog.md</span>
+                    <span id="blog-cite-tag">Synced</span>
+                  </div>
+                </div>
+                <div class="art-foot" id="foot-blog" data-tone="grounded">
+                  <span id="foot-blog-text">Verified against changelog.md</span>
+                </div>
+              </article>
+
+              <div class="mobile-edge" id="me-23" aria-hidden="true"></div>
+
+              <!-- ── Artifact 3: Stylized Product Landing Page ────── -->
+              <article class="artifact" id="art-landing" data-state="grounded">
+                <b class="corner c-tl" aria-hidden="true"></b>
+                <b class="corner c-tr" aria-hidden="true"></b>
+                <b class="corner c-bl" aria-hidden="true"></b>
+                <b class="corner c-br" aria-hidden="true"></b>
+                <div class="art-head">
+                  <span class="art-title">acme.dev/pricing <span class="art-kind">/ landing page</span></span>
+                  <span class="badge" id="badge-landing" data-tone="grounded">Grounded</span>
+                </div>
+                <div class="art-body lp-body">
+                  <div class="lp-nav">
+                    <span class="lp-logo">acme</span>
+                    <span class="lp-links"><span>Docs</span><span>Pricing</span></span>
+                  </div>
+                  <div class="lp-content">
+                    <div class="lp-tier">
+                      <div class="lp-tier-top">
+                        <span>Pro Plan</span>
+                        <span class="lp-price">$29 / mo</span>
+                      </div>
+                      <div class="lp-metric" id="lp-metric">
+                        <span class="lp-num" id="lp-num" data-tone="ok">100</span>
+                        <span class="lp-unit">req / min</span>
+                      </div>
+                      <div class="lp-cta-bar">
+                        <span>Start Pro</span>
+                        <span>→</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="art-foot" id="foot-landing" data-tone="grounded">
+                  <span id="foot-landing-text">Bot B keeps pricing synced to verified claims</span>
+                </div>
+              </article>
             </div>
-            <div class="stage" id="stage-wo">
-              <svg class="wires" id="wires-wo" aria-hidden="true"></svg>
-              <div class="docs">
-                <article class="doc" id="wo-source">
-                  <div class="doc-head">
-                    <span class="doc-name">changelog.md</span>
-                    <span class="badge" id="wo-badge-s">Live source</span>
-                  </div>
-                  <div class="doc-body">
-                    <p class="doc-line">Pro rate limit: <span class="val" id="wo-val-s">100 req/min</span></p>
-                    <div class="doc-meta" id="wo-meta-s">Unchecked plain document</div>
-                  </div>
-                </article>
 
-                <article class="doc" id="wo-note">
-                  <div class="doc-head">
-                    <span class="doc-name">release-notes.md</span>
-                    <span class="badge" id="wo-badge-n">Shared note</span>
-                  </div>
-                  <div class="doc-body">
-                    <p class="doc-line" id="wo-line-n"></p>
-                    <div class="doc-meta" id="wo-meta-n"></div>
-                  </div>
-                </article>
+            <div class="edge-label" id="lbl-12"></div>
+            <div class="edge-label" id="lbl-23"></div>
 
-                <article class="doc" id="wo-out">
-                  <div class="doc-head">
-                    <span class="doc-name" id="wo-name-o">launch-post.md</span>
-                    <span class="badge" id="wo-badge-o">Draft</span>
-                  </div>
-                  <div class="doc-body">
-                    <p class="doc-line" id="wo-line-o"></p>
-                    <div class="doc-meta" id="wo-meta-o"></div>
-                  </div>
-                </article>
-              </div>
-              <div class="edge-label" id="wo-lbl-12"></div>
-              <div class="edge-label" id="wo-lbl-23"></div>
-              <div class="cursor c-a" id="wo-cur-a" aria-hidden="true">
-                <svg viewBox="0 0 12 14" fill="none"><path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#ff5e1f" stroke="#fff" stroke-width="0.9"/></svg>
-                <span class="cursor-tag">Bot A</span>
-              </div>
-              <div class="cursor c-b" id="wo-cur-b" aria-hidden="true">
-                <svg viewBox="0 0 12 14" fill="none"><path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#0a0a0a" stroke="#fff" stroke-width="0.9"/></svg>
-                <span class="cursor-tag">Bot B</span>
-              </div>
-              <div class="cursor c-c" id="wo-cur-c" aria-hidden="true">
-                <svg viewBox="0 0 12 14" fill="none"><path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#666560" stroke="#fff" stroke-width="0.9"/></svg>
-                <span class="cursor-tag">Bot C</span>
-              </div>
+            <div class="cursor c-a" id="cur-a" aria-hidden="true">
+              <svg viewBox="0 0 12 14" fill="none">
+                <path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#ff5e1f" stroke="#fff" stroke-width="0.9" />
+              </svg>
+              <span class="cursor-tag">Bot A</span>
+            </div>
+            <div class="cursor c-b" id="cur-b" aria-hidden="true">
+              <svg viewBox="0 0 12 14" fill="none">
+                <path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#0a0a0a" stroke="#fff" stroke-width="0.9" />
+              </svg>
+              <span class="cursor-tag">Bot B</span>
             </div>
           </div>
-        </section>
-
-        <!-- ── Lane 2: WITH TETHER (emphasized) ─────────────────── -->
-        <section class="lane lane-with" aria-label="With Tether">
-          <div class="lane-inner">
-            <div class="lane-head">
-              <span class="lane-label">⊩ With Tether</span>
-              <span class="lane-status" id="status-wt"></span>
-            </div>
-            <div class="stage" id="stage-wt">
-              <svg class="wires" id="wires-wt" aria-hidden="true"></svg>
-              <div class="docs">
-                <article class="doc" id="wt-source">
-                  <div class="doc-head">
-                    <span class="doc-name">changelog.md</span>
-                    <span class="badge" id="wt-badge-s">Witness URL</span>
-                  </div>
-                  <div class="doc-body">
-                    <p class="doc-line">Pro rate limit: <span class="val" id="wt-val-s">100 req/min</span></p>
-                    <div class="doc-meta" id="wt-meta-s">Cited directly on publish and read</div>
-                  </div>
-                </article>
-
-                <article class="doc" id="wt-note">
-                  <div class="doc-head">
-                    <span class="doc-name">release-notes.md</span>
-                    <span class="badge" id="wt-badge-n">Gated</span>
-                  </div>
-                  <div class="doc-body">
-                    <p class="doc-line" id="wt-line-n"></p>
-                    <div class="doc-meta" id="wt-meta-n"></div>
-                  </div>
-                </article>
-
-                <article class="doc" id="wt-out">
-                  <div class="doc-head">
-                    <span class="doc-name" id="wt-name-o">launch-post.md</span>
-                    <span class="badge" id="wt-badge-o">Protected</span>
-                  </div>
-                  <div class="doc-body">
-                    <p class="doc-line" id="wt-line-o"></p>
-                    <div class="doc-meta" id="wt-meta-o"></div>
-                  </div>
-                </article>
-              </div>
-              <div class="edge-label" id="wt-lbl-12"></div>
-              <div class="edge-label" id="wt-lbl-23"></div>
-              <div class="edge-label" id="wt-lbl-13"></div>
-              <div class="cursor c-a" id="wt-cur-a" aria-hidden="true">
-                <svg viewBox="0 0 12 14" fill="none"><path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#ff5e1f" stroke="#fff" stroke-width="0.9"/></svg>
-                <span class="cursor-tag">Bot A</span>
-              </div>
-              <div class="cursor c-b" id="wt-cur-b" aria-hidden="true">
-                <svg viewBox="0 0 12 14" fill="none"><path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#0a0a0a" stroke="#fff" stroke-width="0.9"/></svg>
-                <span class="cursor-tag">Bot B</span>
-              </div>
-              <div class="cursor c-c" id="wt-cur-c" aria-hidden="true">
-                <svg viewBox="0 0 12 14" fill="none"><path d="M1 1L11 5.5L5.5 7.2L3.8 12.5L1 1Z" fill="#666560" stroke="#fff" stroke-width="0.9"/></svg>
-                <span class="cursor-tag">Bot C</span>
-              </div>
-            </div>
-          </div>
-        </section>
-      </div>
+        </div>
+      </section>
     </main>
 
-    <footer class="timeline" aria-label="Scenario timeline">
-      <div class="chapters" role="tablist" aria-label="Scenario chapters">
-        <button class="chapter" type="button" role="tab" aria-selected="true" data-step="0">
-          <span class="chapter-bar"></span>
-          <span class="chapter-num">01</span>
-          <span>Write summary</span>
-        </button>
-        <button class="chapter" type="button" role="tab" aria-selected="false" data-step="1">
-          <span class="chapter-bar"></span>
-          <span class="chapter-num">02</span>
-          <span>Handoff</span>
-        </button>
-        <button class="chapter" type="button" role="tab" aria-selected="false" data-step="2">
-          <span class="chapter-bar"></span>
-          <span class="chapter-num">03</span>
-          <span>Source changes</span>
-        </button>
-        <button class="chapter" type="button" role="tab" aria-selected="false" data-step="3">
-          <span class="chapter-bar"></span>
-          <span class="chapter-num">04</span>
-          <span>Outcome</span>
-        </button>
+    <footer class="activity-bar" aria-label="Live status and quick actions">
+      <div class="activity-log" aria-live="polite">
+        <span class="log-tag" id="log-tag" data-tone="grounded">Grounded</span>
+        <span class="log-text" id="log-text">
+          All three artifacts match <strong>changelog.md (100 req/min)</strong>. Edit a limit or flip the Tether switch to test drift.
+        </span>
       </div>
-      <div class="controls">
-        <button class="ctrl-btn" type="button" id="toggle-play">Pause</button>
-        <button class="ctrl-btn" type="button" id="restart-btn">Restart</button>
+      <div class="quick-actions">
+        <button class="ctrl-btn" type="button" id="btn-sim-source">Edit changelog</button>
+        <button class="ctrl-btn" type="button" id="btn-sim-typo">Typo in blog</button>
+        <button class="ctrl-btn" type="button" id="btn-reset">Reset</button>
       </div>
     </footer>
 
     <script>
       (() => {
         const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const narration = document.getElementById('narration');
-        const toggleBtn = document.getElementById('toggle-play');
-        const restartBtn = document.getElementById('restart-btn');
-        const tabs = [...document.querySelectorAll('.chapter')];
-        const bars = tabs.map((t) => t.querySelector('.chapter-bar'));
+        const FORCES_SVG =
+          '<svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg>';
+        const withForces = (text) => `${FORCES_SVG}<span>${text}</span>`;
 
-        const lane = (prefix, has13) => ({
-          stage: document.getElementById(`stage-${prefix}`),
-          wires: document.getElementById(`wires-${prefix}`),
-          status: document.getElementById(`status-${prefix}`),
-          docS: document.getElementById(`${prefix}-source`),
-          docN: document.getElementById(`${prefix}-note`),
-          docO: document.getElementById(`${prefix}-out`),
-          badgeS: document.getElementById(`${prefix}-badge-s`),
-          badgeN: document.getElementById(`${prefix}-badge-n`),
-          badgeO: document.getElementById(`${prefix}-badge-o`),
-          valS: document.getElementById(`${prefix}-val-s`),
-          metaS: document.getElementById(`${prefix}-meta-s`),
-          lineN: document.getElementById(`${prefix}-line-n`),
-          metaN: document.getElementById(`${prefix}-meta-n`),
-          nameO: document.getElementById(`${prefix}-name-o`),
-          lineO: document.getElementById(`${prefix}-line-o`),
-          metaO: document.getElementById(`${prefix}-meta-o`),
-          lbl12: document.getElementById(`${prefix}-lbl-12`),
-          lbl23: document.getElementById(`${prefix}-lbl-23`),
-          lbl13: has13 ? document.getElementById(`${prefix}-lbl-13`) : null,
-          curA: document.getElementById(`${prefix}-cur-a`),
-          curB: document.getElementById(`${prefix}-cur-b`),
-          curC: document.getElementById(`${prefix}-cur-c`),
-          edges: { e12: null, e23: null, e13: null },
+        const el = {
+          switchBtn: document.getElementById('tether-switch'),
+          switchCap: document.getElementById('switch-caption'),
+          stage: document.getElementById('stage'),
+          wires: document.getElementById('wires'),
+          artSource: document.getElementById('art-source'),
+          artBlog: document.getElementById('art-blog'),
+          artLanding: document.getElementById('art-landing'),
+          badgeSource: document.getElementById('badge-source'),
+          badgeBlog: document.getElementById('badge-blog'),
+          badgeLanding: document.getElementById('badge-landing'),
+          inputSource: document.getElementById('input-source'),
+          inputBlog: document.getElementById('input-blog'),
+          lpMetric: document.getElementById('lp-metric'),
+          lpNum: document.getElementById('lp-num'),
+          blogCite: document.getElementById('blog-cite'),
+          blogCiteText: document.getElementById('blog-cite-text'),
+          blogCiteTag: document.getElementById('blog-cite-tag'),
+          footSource: document.getElementById('foot-source'),
+          footSourceText: document.getElementById('foot-source-text'),
+          footBlog: document.getElementById('foot-blog'),
+          footBlogText: document.getElementById('foot-blog-text'),
+          footLanding: document.getElementById('foot-landing'),
+          footLandingText: document.getElementById('foot-landing-text'),
+          lbl12: document.getElementById('lbl-12'),
+          lbl23: document.getElementById('lbl-23'),
+          me12: document.getElementById('me-12'),
+          me23: document.getElementById('me-23'),
+          curA: document.getElementById('cur-a'),
+          curB: document.getElementById('cur-b'),
+          logTag: document.getElementById('log-tag'),
+          logText: document.getElementById('log-text'),
+          btnSimSource: document.getElementById('btn-sim-source'),
+          btnSimTypo: document.getElementById('btn-sim-typo'),
+          btnReset: document.getElementById('btn-reset'),
+          presets: [...document.querySelectorAll('.preset-btn')],
+        };
+
+        const state = {
+          tetherOn: true,
+          sourceLimit: 100,
+          blogLimit: 100,
+          landingLimit: 100,
+          blogBlockedValue: null,
+          badHandoff: false,
+          sourcePulse: false,
+          edges: {
+            e12: { tone: 'grounded', label: 'Grounded', labelTone: 'grounded', forces: true },
+            e23: { tone: 'grounded', label: 'Verified', labelTone: 'grounded', forces: false },
+          },
           edgeSig: '',
-          prefix,
-        });
+          timers: [],
+        };
 
-        const wo = lane('wo', false);
-        const wt = lane('wt', true);
+        const fmt = (n) => Number(n).toLocaleString('en-US');
 
-        const CHAPTER_DURATIONS = [6200, 6600, 7400, 6800];
-        const TOTAL = CHAPTER_DURATIONS.reduce((a, b) => a + b, 0);
-        const STARTS = CHAPTER_DURATIONS.reduce((acc, d, i) => {
-          acc.push(i === 0 ? 0 : acc[i - 1] + CHAPTER_DURATIONS[i - 1]);
-          return acc;
-        }, []);
-
-        let elapsed = reduced ? STARTS[3] + 1000 : 0;
-        let playing = !reduced;
-        let lastFrame = performance.now();
-        let lastKey = '';
-
-        function getChapter(ms) {
-          for (let i = CHAPTER_DURATIONS.length - 1; i >= 0; i--) {
-            if (ms >= STARTS[i]) return i;
-          }
-          return 0;
+        function parseLimit(raw) {
+          const digits = String(raw).replace(/[^\d]/g, '');
+          if (!digits) return null;
+          const n = Math.max(1, Math.min(99999, parseInt(digits, 10)));
+          return Number.isFinite(n) ? n : null;
         }
 
-        function setBadge(el, text, tone) {
-          el.textContent = text;
-          el.dataset.tone = tone || 'neutral';
+        function clearTimers() {
+          state.timers.forEach((id) => clearTimeout(id));
+          state.timers = [];
         }
 
-        function setVal(el, text, tone) {
-          el.textContent = text;
-          el.dataset.tone = tone || 'neutral';
+        function after(ms, fn) {
+          const delay = reduced ? 0 : ms;
+          const id = setTimeout(() => {
+            state.timers = state.timers.filter((t) => t !== id);
+            fn();
+          }, delay);
+          state.timers.push(id);
         }
 
-        function setMeta(el, text, tone) {
-          el.textContent = text;
-          el.dataset.tone = tone || '';
+        function setBadge(node, text, tone, forces) {
+          node.innerHTML = forces ? withForces(text) : text;
+          node.dataset.tone = tone || 'neutral';
         }
 
-        function moveCursor(L, cursorEl, targetEl, rx, ry, visible) {
-          cursorEl.classList.toggle('visible', Boolean(visible));
-          if (!visible || !targetEl) return;
-          const sr = L.stage.getBoundingClientRect();
+        function setFoot(footNode, textNode, text, tone) {
+          footNode.dataset.tone = tone || '';
+          textNode.textContent = text;
+        }
+
+        function setLog(tagText, tagTone, html, forces) {
+          el.logTag.innerHTML = forces ? withForces(tagText) : tagText;
+          el.logTag.dataset.tone = tagTone || '';
+          el.logText.innerHTML = html;
+        }
+
+        function triggerClass(node, cls) {
+          if (reduced) return;
+          node.classList.remove(cls);
+          void node.offsetWidth;
+          node.classList.add(cls);
+        }
+
+        function hideCursors() {
+          el.curA.classList.remove('visible');
+          el.curB.classList.remove('visible');
+        }
+
+        function moveCursorTo(cursorEl, targetEl, cardEl, placement) {
+          if (getComputedStyle(cursorEl).display === 'none') return;
+          const sr = el.stage.getBoundingClientRect();
           const tr = targetEl.getBoundingClientRect();
-          const x = tr.left - sr.left + tr.width * rx;
-          const y = tr.top - sr.top + tr.height * ry;
+          const cr = cardEl.getBoundingClientRect();
+          if (sr.width < 10 || tr.width < 2) return;
+
+          const footEl = cardEl.querySelector('.art-foot');
+          const footTop = footEl ? footEl.getBoundingClientRect().top - sr.top : cr.bottom - sr.top - 32;
+          const maxX = cr.right - sr.left - 66;
+          let x;
+          let y;
+
+          if (placement === 'below') {
+            x = Math.max(cr.left - sr.left + 14, Math.min(tr.left - sr.left + tr.width * 0.65, maxX));
+            y = Math.min(tr.bottom - sr.top + 3, footTop - 22);
+          } else {
+            x = Math.max(cr.left - sr.left + 14, Math.min(tr.right - sr.left + 10, maxX));
+            y = Math.min(tr.top - sr.top + tr.height * 0.25, footTop - 22);
+          }
+
           cursorEl.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+          cursorEl.classList.add('visible');
         }
 
-        function setEdgeLabel(el, x, y, text, tone) {
-          if (!el) return;
-          if (!text) {
-            el.classList.remove('visible');
+        function setEdgeLabel(node, x, y, edge) {
+          if (!edge) {
+            node.classList.remove('visible');
             return;
           }
-          el.style.left = `${x.toFixed(1)}px`;
-          el.style.top = `${y.toFixed(1)}px`;
-          el.textContent = text;
-          el.dataset.tone = tone || 'muted';
-          el.classList.add('visible');
+          node.style.left = `${x.toFixed(1)}px`;
+          node.style.top = `${y.toFixed(1)}px`;
+          node.innerHTML = edge.forces ? withForces(edge.label) : edge.label;
+          node.dataset.tone = edge.labelTone || 'muted';
+          node.classList.add('visible');
         }
 
-        function drawLaneWires(L) {
-          const sr = L.stage.getBoundingClientRect();
-          if (sr.width < 10 || getComputedStyle(L.wires).display === 'none') return;
-          const sig = `${sr.width.toFixed(0)}x${sr.height.toFixed(0)}|${JSON.stringify(L.edges)}`;
-          if (sig === L.edgeSig) return;
-          L.edgeSig = sig;
+        function setMobileEdge(node, edge) {
+          if (!edge) {
+            node.innerHTML = '';
+            node.dataset.tone = '';
+            return;
+          }
+          node.dataset.tone = edge.labelTone || 'muted';
+          const content = edge.forces ? withForces(edge.label) : edge.label;
+          node.innerHTML = `<span class="m-line"></span><span class="m-pill">${content}</span>`;
+        }
 
-          const r1 = L.docS.getBoundingClientRect();
-          const r2 = L.docN.getBoundingClientRect();
-          const r3 = L.docO.getBoundingClientRect();
+        function drawWires(force) {
+          setMobileEdge(el.me12, state.edges.e12);
+          setMobileEdge(el.me23, state.edges.e23);
+
+          const sr = el.stage.getBoundingClientRect();
+          if (sr.width < 10 || getComputedStyle(el.wires).display === 'none') return;
+          const sig = `${sr.width.toFixed(0)}x${sr.height.toFixed(0)}|${JSON.stringify(state.edges)}`;
+          if (!force && sig === state.edgeSig) return;
+          state.edgeSig = sig;
+
+          const r1 = el.artSource.getBoundingClientRect();
+          const r2 = el.artBlog.getBoundingClientRect();
+          const r3 = el.artLanding.getBoundingClientRect();
 
           const x1R = r1.right - sr.left;
           const x2L = r2.left - sr.left;
           const x2R = r2.right - sr.left;
           const x3L = r3.left - sr.left;
-          const yMid = r1.top + r1.height * 0.5 - sr.top;
+          const yMid = r1.top + r1.height * 0.48 - sr.top;
 
-          const x1C = r1.left + r1.width * 0.5 - sr.left;
-          const x3C = r3.left + r3.width * 0.5 - sr.left;
-          const y1B = r1.bottom - sr.top;
-          const y3B = r3.bottom - sr.top;
-          const yBus = Math.max(y1B, y3B) + 28;
-
-          const p = L.prefix;
           const parts = [
             `<defs>
-              <marker id="${p}-m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+              <marker id="w-m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
                 <path d="M1 1L7 4L1 7" fill="none" stroke="rgba(20,20,18,0.45)" stroke-width="1.3"/>
               </marker>
-              <marker id="${p}-o" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
-                <path d="M1 1L7 4L1 7" fill="none" stroke="#ff5e1f" stroke-width="1.4"/>
+              <marker id="w-o" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M1 1L7 4L1 7" fill="none" stroke="#ff5e1f" stroke-width="1.5"/>
               </marker>
-              <marker id="${p}-d" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
-                <path d="M1 1L7 4L1 7" fill="none" stroke="#0a0a0a" stroke-width="1.3"/>
+              <marker id="w-d" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M1 1L7 4L1 7" fill="none" stroke="#0a0a0a" stroke-width="1.4"/>
               </marker>
             </defs>`,
           ];
 
+          const pin = (x, y, fill) =>
+            `<rect x="${(x - 2.5).toFixed(1)}" y="${(y - 2.5).toFixed(1)}" width="5" height="5" fill="${fill}"/>`;
+
           const styleFor = (tone) => {
-            if (tone === 'grounded') return { stroke: '#ff5e1f', dash: '', w: '2', marker: `url(#${p}-o)`, pin: '#ff5e1f' };
-            if (tone === 'alert') return { stroke: '#0a0a0a', dash: '5 4', w: '1.6', marker: `url(#${p}-d)`, pin: '#0a0a0a' };
-            if (tone === 'blocked') return { stroke: '#0a0a0a', dash: '', w: '1.8', marker: `url(#${p}-d)`, pin: '#0a0a0a' };
-            return { stroke: 'rgba(20,20,18,0.34)', dash: '4 4', w: '1.2', marker: `url(#${p}-m)`, pin: 'rgba(20,20,18,0.4)' };
+            if (tone === 'grounded') {
+              return { stroke: '#ff5e1f', dash: '', w: '2', marker: 'url(#w-o)', pin: '#ff5e1f', pulse: true };
+            }
+            if (tone === 'alert') {
+              return { stroke: '#0a0a0a', dash: '5 4', w: '1.6', marker: 'url(#w-d)', pin: '#0a0a0a', pulse: false };
+            }
+            if (tone === 'blocked') {
+              return { stroke: '#0a0a0a', dash: '', w: '1.8', marker: '', pin: '#0a0a0a', pulse: false, gate: true };
+            }
+            return { stroke: 'rgba(20,20,18,0.34)', dash: '4 4', w: '1.2', marker: 'url(#w-m)', pin: 'rgba(20,20,18,0.42)', pulse: false };
           };
 
-          if (L.edges.e12) {
-            const s = styleFor(L.edges.e12.tone);
-            parts.push(`<line x1="${x1R}" y1="${yMid}" x2="${x2L - 2}" y2="${yMid}" stroke="${s.stroke}" stroke-width="${s.w}" stroke-dasharray="${s.dash}" marker-end="${s.marker}"/>`);
-            parts.push(`<circle cx="${x1R}" cy="${yMid}" r="3" fill="${s.pin}"/>`);
-            setEdgeLabel(L.lbl12, (x1R + x2L) / 2, yMid - 14, L.edges.e12.label, L.edges.e12.labelTone);
-          } else {
-            setEdgeLabel(L.lbl12, 0, 0, '', 'muted');
-          }
+          const drawStraight = (xA, xB, edge, lblNode) => {
+            if (!edge) {
+              setEdgeLabel(lblNode, 0, 0, null);
+              return;
+            }
+            const s = styleFor(edge.tone);
+            const midX = (xA + xB) / 2;
+            if (s.gate) {
+              const gateX = xB - 14;
+              parts.push(`<line x1="${xA}" y1="${yMid}" x2="${gateX}" y2="${yMid}" stroke="${s.stroke}" stroke-width="${s.w}"/>`);
+              parts.push(`<line x1="${gateX}" y1="${yMid - 9}" x2="${gateX}" y2="${yMid + 9}" stroke="${s.stroke}" stroke-width="2"/>`);
+              parts.push(`<line x1="${gateX + 4}" y1="${yMid}" x2="${xB}" y2="${yMid}" stroke="rgba(10,10,10,0.22)" stroke-width="1.2" stroke-dasharray="2 3"/>`);
+              parts.push(pin(xA, yMid, s.pin));
+            } else {
+              parts.push(`<line x1="${xA}" y1="${yMid}" x2="${xB - 2}" y2="${yMid}" stroke="${s.stroke}" stroke-width="${s.w}" stroke-dasharray="${s.dash}" marker-end="${s.marker}"/>`);
+              if (s.pulse) {
+                parts.push(`<line class="wire-pulse" x1="${xA}" y1="${yMid}" x2="${xB - 4}" y2="${yMid}" stroke="#fff1b8" stroke-opacity="0.55" stroke-width="1.4" stroke-dasharray="5 43"/>`);
+              }
+              parts.push(pin(xA, yMid, s.pin));
+            }
+            setEdgeLabel(lblNode, midX, yMid - 18, edge);
+          };
 
-          if (L.edges.e23) {
-            const s = styleFor(L.edges.e23.tone);
-            parts.push(`<line x1="${x2R}" y1="${yMid}" x2="${x3L - 2}" y2="${yMid}" stroke="${s.stroke}" stroke-width="${s.w}" stroke-dasharray="${s.dash}" marker-end="${s.marker}"/>`);
-            parts.push(`<circle cx="${x2R}" cy="${yMid}" r="3" fill="${s.pin}"/>`);
-            setEdgeLabel(L.lbl23, (x2R + x3L) / 2, yMid - 14, L.edges.e23.label, L.edges.e23.labelTone);
-          } else {
-            setEdgeLabel(L.lbl23, 0, 0, '', 'muted');
-          }
+          drawStraight(x1R, x2L, state.edges.e12, el.lbl12);
+          drawStraight(x2R, x3L, state.edges.e23, el.lbl23);
 
-          if (L.edges.e13 && L.lbl13) {
-            const s = styleFor(L.edges.e13.tone);
-            parts.push(`<path d="M${x1C} ${y1B} L${x1C} ${yBus} L${x3C} ${yBus} L${x3C} ${y3B + 2}" fill="none" stroke="${s.stroke}" stroke-width="${s.w}" stroke-dasharray="${s.dash}" marker-end="${s.marker}"/>`);
-            parts.push(`<circle cx="${x1C}" cy="${y1B}" r="3" fill="${s.pin}"/>`);
-            setEdgeLabel(L.lbl13, (x1C + x3C) / 2, yBus, L.edges.e13.label, L.edges.e13.labelTone);
-          } else if (L.lbl13) {
-            setEdgeLabel(L.lbl13, 0, 0, '', 'muted');
-          }
-
-          L.wires.setAttribute('viewBox', `0 0 ${sr.width} ${sr.height}`);
-          L.wires.innerHTML = parts.join('');
+          el.wires.setAttribute('viewBox', `0 0 ${sr.width} ${sr.height}`);
+          el.wires.innerHTML = parts.join('');
         }
 
-        function render(ms) {
-          const ch = getChapter(ms);
-          const local = ms - STARTS[ch];
-
-          tabs.forEach((t, i) => {
-            t.setAttribute('aria-selected', String(i === ch));
-            const frac = i < ch ? 1 : i === ch ? Math.min(1, local / CHAPTER_DURATIONS[i]) : 0;
-            bars[i].style.transform = `scaleX(${frac.toFixed(4)})`;
+        function syncPresets() {
+          el.presets.forEach((btn) => {
+            btn.setAttribute('aria-pressed', String(Number(btn.dataset.val) === state.sourceLimit));
           });
+        }
 
-          const sub = local < 2200 ? 0 : 1;
-          const key = `${ch}:${sub}`;
-          if (key === lastKey) return;
-          lastKey = key;
+        function renderSteadyState() {
+          const on = state.tetherOn;
+          const S = state.sourceLimit;
+          const B = state.blogLimit;
+          const L = state.landingLimit;
+          const blogMatches = B === S;
+          const landingMatches = L === S;
 
-          [wo, wt].forEach((L) => {
-            L.docS.dataset.state = 'neutral';
-            L.docN.dataset.state = 'neutral';
-            L.docO.dataset.state = 'neutral';
-          });
+          document.body.dataset.tether = on ? 'on' : 'off';
+          el.switchBtn.setAttribute('aria-checked', String(on));
+          el.switchCap.dataset.on = String(on);
+          el.switchCap.textContent = on
+            ? 'Bots catch drift and block mismatched claims'
+            : 'Static copies — bots miss edits and copy mistakes';
 
-          if (ch === 0) {
-            // 01: Write summary — Bot A misreads 100 as 1,000
-            narration.innerHTML =
-              '<strong>Step 1:</strong> Bot A summarizes 100 req/min as 1,000 req/min. Without Tether the error is saved silently. With Tether it bounces back with a 422 before anyone reads it.';
+          if (document.activeElement !== el.inputSource) {
+            el.inputSource.value = fmt(S);
+          }
+          syncPresets();
 
-            setBadge(wo.badgeS, 'Live source', 'neutral');
-            setVal(wo.valS, '100 req/min', sub === 0 ? 'glow' : 'neutral');
-            setMeta(wo.metaS, 'No check before publish', '');
-            wo.nameO.textContent = 'launch-post.md';
-            setBadge(wo.badgeO, 'Waiting', 'neutral');
-            wo.lineO.innerHTML = 'Waiting for Bot A’s note…';
-            setMeta(wo.metaO, '', '');
-
-            setBadge(wt.badgeS, 'Witness URL', 'neutral');
-            setVal(wt.valS, '100 req/min', 'glow');
-            setMeta(wt.metaS, 'Verified before publish is allowed', 'grounded');
-            wt.nameO.textContent = 'launch-post.md';
-            setBadge(wt.badgeO, 'Protected', 'neutral');
-            wt.lineO.innerHTML = 'Waiting for a verified note.';
-            setMeta(wt.metaO, 'Shared memory stays clean', 'grounded');
-
-            if (sub === 0) {
-              wo.status.textContent = 'Bot A reading source';
-              wo.status.dataset.tone = '';
-              setBadge(wo.badgeN, 'Drafting', 'neutral');
-              wo.lineN.innerHTML = 'Summarizing changelog.md…';
-              setMeta(wo.metaN, '', '');
-              wo.edges = { e12: null, e23: null, e13: null };
-              moveCursor(wo, wo.curA, wo.docS, 0.72, 0.52, true);
-              moveCursor(wo, wo.curB, wo.docO, 0.5, 0.5, false);
-              moveCursor(wo, wo.curC, wo.docO, 0.5, 0.5, false);
-
-              wt.status.textContent = 'Bot A reading witness';
-              wt.status.dataset.tone = '';
-              setBadge(wt.badgeN, 'Drafting', 'neutral');
-              wt.lineN.innerHTML = 'Summarizing changelog.md…';
-              setMeta(wt.metaN, 'Witness attached to publish', '');
-              wt.edges = { e12: null, e23: null, e13: null };
-              moveCursor(wt, wt.curA, wt.docS, 0.72, 0.52, true);
-              moveCursor(wt, wt.curB, wt.docO, 0.5, 0.5, false);
-              moveCursor(wt, wt.curC, wt.docO, 0.5, 0.5, false);
-            } else {
-              wo.status.textContent = 'Error saved silently';
-              wo.status.dataset.tone = 'alert';
-              wo.docN.dataset.state = 'blocked';
-              setBadge(wo.badgeN, 'Wrong claim', 'bad');
-              wo.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="bad">1,000 req/min</span>';
-              setMeta(wo.metaN, 'Hallucinated digit enters memory', 'alert');
-              wo.edges = {
-                e12: { tone: 'muted', label: 'Unverified', labelTone: 'muted' },
-                e23: null,
-                e13: null,
-              };
-              moveCursor(wo, wo.curA, wo.docN, 0.72, 0.56, true);
-              moveCursor(wo, wo.curB, wo.docO, 0.5, 0.5, false);
-              moveCursor(wo, wo.curC, wo.docO, 0.5, 0.5, false);
-
-              wt.status.textContent = '422 rejected before shared memory';
-              wt.status.dataset.tone = 'alert';
-              wt.docN.dataset.state = 'blocked';
-              setBadge(wt.badgeN, '422 blocked', 'blocked');
-              wt.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="error">1,000 req/min</span>';
-              setMeta(wt.metaN, '422 mismatch: source says 100 req/min', 'alert');
-              wt.lineO.innerHTML = 'Blocked note never reached Bot B.';
-              wt.edges = {
-                e12: { tone: 'blocked', label: '422 rejected', labelTone: 'alert' },
-                e23: null,
-                e13: null,
-              };
-              moveCursor(wt, wt.curA, wt.docN, 0.68, 0.56, true);
-              moveCursor(wt, wt.curB, wt.docO, 0.5, 0.5, false);
-              moveCursor(wt, wt.curC, wt.docO, 0.5, 0.5, false);
-            }
-          } else if (ch === 1) {
-            // 02: Handoff to Bot B
-            narration.innerHTML =
-              '<strong>Step 2:</strong> Bot B drafts the launch post. Without Tether it ships the wrong limit. With Tether, Bot A fixes the claim first and Bot B publishes the truth.';
-
-            setBadge(wo.badgeS, 'Live source', 'neutral');
-            setVal(wo.valS, '100 req/min', 'neutral');
-            setMeta(wo.metaS, 'Ignored after Bot A read it', '');
-            wo.docN.dataset.state = 'blocked';
-            setBadge(wo.badgeN, 'Wrong claim', 'bad');
-            wo.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="bad">1,000 req/min</span>';
-            setMeta(wo.metaN, 'Bot B trusts this note', 'alert');
-            wo.nameO.textContent = 'launch-post.md';
-
-            setBadge(wt.badgeS, 'Witness URL', 'neutral');
-            setVal(wt.valS, '100 req/min', 'ok');
-            setMeta(wt.metaS, 'Matches release-notes.md', 'grounded');
-            wt.docN.dataset.state = 'grounded';
-            setBadge(wt.badgeN, '⊩ Grounded', 'grounded');
-            wt.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="ok">100 req/min</span>';
-            setMeta(wt.metaN, 'Fixed claim passed witness check', 'grounded');
-            wt.nameO.textContent = 'launch-post.md';
-
-            if (sub === 0) {
-              wo.status.textContent = 'Bot B trusts wrong note';
-              wo.status.dataset.tone = 'alert';
-              setBadge(wo.badgeO, 'Reading', 'neutral');
-              wo.lineO.innerHTML = 'Reading release-notes.md…';
-              setMeta(wo.metaO, '', '');
-              wo.edges = {
-                e12: { tone: 'muted', label: 'Unverified', labelTone: 'muted' },
-                e23: null,
-                e13: null,
-              };
-              moveCursor(wo, wo.curA, wo.docN, 0.5, 0.5, false);
-              moveCursor(wo, wo.curB, wo.docN, 0.65, 0.58, true);
-              moveCursor(wo, wo.curC, wo.docO, 0.5, 0.5, false);
-
-              wt.status.textContent = 'Bot A fixes claim and publishes';
-              wt.status.dataset.tone = 'grounded';
-              setBadge(wt.badgeO, 'Ready', 'neutral');
-              wt.lineO.innerHTML = 'Waiting for grounded handoff.';
-              setMeta(wt.metaO, 'Safe to read now', 'grounded');
-              wt.edges = {
-                e12: { tone: 'grounded', label: '⊩ Grounded', labelTone: 'grounded' },
-                e23: null,
-                e13: null,
-              };
-              moveCursor(wt, wt.curA, wt.docN, 0.72, 0.54, true);
-              moveCursor(wt, wt.curB, wt.docN, 0.35, 0.62, true);
-              moveCursor(wt, wt.curC, wt.docO, 0.5, 0.5, false);
-            } else {
-              wo.status.textContent = 'Bad memory spreads';
-              wo.status.dataset.tone = 'alert';
-              wo.docO.dataset.state = 'blocked';
-              setBadge(wo.badgeO, 'Wrong', 'bad');
-              wo.lineO.innerHTML = 'Launch day: <span class="val" data-tone="bad">1,000 req/min</span>!';
-              setMeta(wo.metaO, 'Published 10x wrong limit', 'alert');
-              wo.edges = {
-                e12: { tone: 'muted', label: 'Unverified', labelTone: 'muted' },
-                e23: { tone: 'alert', label: 'Copied error', labelTone: 'alert' },
-                e13: null,
-              };
-              moveCursor(wo, wo.curA, wo.docN, 0.5, 0.5, false);
-              moveCursor(wo, wo.curB, wo.docO, 0.72, 0.56, true);
-              moveCursor(wo, wo.curC, wo.docO, 0.5, 0.5, false);
-
-              wt.status.textContent = '⊩ Claim fixed and grounded';
-              wt.status.dataset.tone = 'grounded';
-              wt.docO.dataset.state = 'grounded';
-              setBadge(wt.badgeO, 'Correct', 'grounded');
-              wt.lineO.innerHTML = 'Launch day: <span class="val" data-tone="ok">100 req/min</span>!';
-              setMeta(wt.metaO, 'Bot B ships the verified limit', 'grounded');
-              wt.edges = {
-                e12: { tone: 'grounded', label: '⊩ Grounded', labelTone: 'grounded' },
-                e23: { tone: 'grounded', label: 'Verified read', labelTone: 'grounded' },
-                e13: null,
-              };
-              moveCursor(wt, wt.curA, wt.docN, 0.65, 0.52, false);
-              moveCursor(wt, wt.curB, wt.docO, 0.72, 0.56, true);
-              moveCursor(wt, wt.curC, wt.docO, 0.5, 0.5, false);
-            }
-          } else if (ch === 2) {
-            // 03: Source changes to 500 req/min
-            narration.innerHTML =
-              '<strong>Step 3:</strong> Later, the changelog changes to 500 req/min. Tether catches the drift on read and routes Bot C to the live source instead of the stale note.';
-
-            setBadge(wo.badgeS, 'Updated', 'updated');
-            setVal(wo.valS, '500 req/min', 'glow');
-            setMeta(wo.metaS, 'Changed from 100 to 500 req/min', '');
-            wo.docN.dataset.state = 'blocked';
-            setBadge(wo.badgeN, 'Still trusted', 'bad');
-            wo.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="bad">1,000 req/min</span>';
-            setMeta(wo.metaN, 'Nobody notices source changed', 'alert');
-            wo.nameO.textContent = 'faq.md';
-
-            wt.docS.dataset.state = 'grounded';
-            setBadge(wt.badgeS, 'Updated', 'updated');
-            setVal(wt.valS, '500 req/min', 'glow');
-            setMeta(wt.metaS, 'Changed from 100 to 500 req/min', 'grounded');
-            wt.docN.dataset.state = 'drifted';
-            setBadge(wt.badgeN, 'Drifted', 'drifted');
-            wt.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="stale">100 req/min</span>';
-            setMeta(wt.metaN, 'Flagged stale when Bot C queried it', 'alert');
-            wt.nameO.textContent = 'faq.md';
-
-            if (sub === 0) {
-              wo.status.textContent = 'Bot C reads stale note';
-              wo.status.dataset.tone = 'alert';
-              setBadge(wo.badgeO, 'Drafting', 'neutral');
-              wo.lineO.innerHTML = 'Drafting FAQ from release-notes.md…';
-              setMeta(wo.metaO, '', '');
-              wo.edges = {
-                e12: { tone: 'muted', label: 'Unchecked', labelTone: 'muted' },
-                e23: null,
-                e13: null,
-              };
-              moveCursor(wo, wo.curA, wo.docN, 0.5, 0.5, false);
-              moveCursor(wo, wo.curB, wo.docO, 0.5, 0.5, false);
-              moveCursor(wo, wo.curC, wo.docN, 0.62, 0.58, true);
-
-              wt.status.textContent = 'Drift caught on read';
-              wt.status.dataset.tone = 'grounded';
-              setBadge(wt.badgeO, 'Checking', 'neutral');
-              wt.lineO.innerHTML = 'Avoiding stale note, reading source…';
-              setMeta(wt.metaO, 'Tether flagged witness change', 'grounded');
-              wt.edges = {
-                e12: { tone: 'alert', label: 'Witness changed', labelTone: 'alert' },
-                e23: null,
-                e13: null,
-              };
-              moveCursor(wt, wt.curA, wt.docN, 0.5, 0.5, false);
-              moveCursor(wt, wt.curB, wt.docO, 0.5, 0.5, false);
-              moveCursor(wt, wt.curC, wt.docN, 0.55, 0.58, true);
-            } else {
-              wo.status.textContent = 'Drift goes unnoticed';
-              wo.status.dataset.tone = 'alert';
-              wo.docO.dataset.state = 'blocked';
-              setBadge(wo.badgeO, 'Stale', 'bad');
-              wo.lineO.innerHTML = 'FAQ: Pro allows <span class="val" data-tone="bad">1,000 req/min</span>.';
-              setMeta(wo.metaO, 'Repeats bad memory again', 'alert');
-              wo.edges = {
-                e12: { tone: 'muted', label: 'Unchecked', labelTone: 'muted' },
-                e23: { tone: 'alert', label: 'Stale copy', labelTone: 'alert' },
-                e13: null,
-              };
-              moveCursor(wo, wo.curA, wo.docN, 0.5, 0.5, false);
-              moveCursor(wo, wo.curB, wo.docO, 0.5, 0.5, false);
-              moveCursor(wo, wo.curC, wo.docO, 0.72, 0.56, true);
-
-              wt.status.textContent = 'Bot C reads live witness';
-              wt.status.dataset.tone = 'grounded';
-              wt.docO.dataset.state = 'grounded';
-              setBadge(wt.badgeO, '⊩ Grounded', 'grounded');
-              wt.lineO.innerHTML = 'FAQ: Pro allows <span class="val" data-tone="ok">500 req/min</span>.';
-              setMeta(wt.metaO, 'Bot C cites updated live source', 'grounded');
-              wt.edges = {
-                e12: { tone: 'alert', label: 'Witness changed', labelTone: 'alert' },
-                e23: null,
-                e13: { tone: 'grounded', label: '⊩ Live witness', labelTone: 'grounded' },
-              };
-              moveCursor(wt, wt.curA, wt.docN, 0.5, 0.5, false);
-              moveCursor(wt, wt.curB, wt.docO, 0.5, 0.5, false);
-              moveCursor(wt, wt.curC, wt.docO, 0.74, 0.56, true);
-            }
+          // Artifact 1: changelog.md
+          if (on) {
+            el.artSource.dataset.state = 'grounded';
+            setBadge(el.badgeSource, 'Witness', 'grounded', true);
+            setFoot(el.footSource, el.footSourceText, 'Live witness cited by downstream docs', 'grounded');
           } else {
-            // 04: Outcome hold
-            narration.innerHTML =
-              '<strong>Same three bots, opposite outcome.</strong> Without Tether, stale guesses compound. With Tether, outdated notes stay visibly flagged and agents only repeat what’s still true.';
-
-            // Without Tether
-            wo.status.textContent = 'Outcome: wrong answer shipped';
-            wo.status.dataset.tone = 'alert';
-            setBadge(wo.badgeS, 'Live source', 'neutral');
-            setVal(wo.valS, '500 req/min', 'neutral');
-            setMeta(wo.metaS, 'Actual current limit', '');
-            wo.docN.dataset.state = 'blocked';
-            setBadge(wo.badgeN, 'Wrong', 'bad');
-            wo.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="bad">1,000 req/min</span>';
-            setMeta(wo.metaN, 'Never flagged as stale', 'alert');
-            wo.docO.dataset.state = 'blocked';
-            wo.nameO.textContent = 'faq.md';
-            setBadge(wo.badgeO, 'Wrong', 'bad');
-            wo.lineO.innerHTML = 'FAQ: Pro allows <span class="val" data-tone="bad">1,000 req/min</span>.';
-            setMeta(wo.metaO, 'Off by 2x from real source', 'alert');
-            wo.edges = {
-              e12: { tone: 'muted', label: 'Unverified', labelTone: 'muted' },
-              e23: { tone: 'alert', label: 'Wrong handoff', labelTone: 'alert' },
-              e13: null,
-            };
-            moveCursor(wo, wo.curA, wo.docN, 0.5, 0.5, false);
-            moveCursor(wo, wo.curB, wo.docO, 0.5, 0.5, false);
-            moveCursor(wo, wo.curC, wo.docO, 0.5, 0.5, false);
-
-            // With Tether
-            wt.status.textContent = '⊩ Outcome: still true';
-            wt.status.dataset.tone = 'grounded';
-            wt.docS.dataset.state = 'grounded';
-            setBadge(wt.badgeS, 'Live source', 'neutral');
-            setVal(wt.valS, '500 req/min', 'ok');
-            setMeta(wt.metaS, 'Actual current limit', 'grounded');
-            wt.docN.dataset.state = 'drifted';
-            setBadge(wt.badgeN, 'Drifted', 'drifted');
-            wt.lineN.innerHTML = 'Pro rate limit: <span class="val" data-tone="stale">100 req/min</span>';
-            setMeta(wt.metaN, 'Visibly marked stale', 'alert');
-            wt.docO.dataset.state = 'grounded';
-            wt.nameO.textContent = 'faq.md';
-            setBadge(wt.badgeO, '⊩ Still true', 'grounded');
-            wt.lineO.innerHTML = 'FAQ: Pro allows <span class="val" data-tone="ok">500 req/min</span>.';
-            setMeta(wt.metaO, 'Matches changelog.md today', 'grounded');
-            wt.edges = {
-              e12: { tone: 'alert', label: 'Drifted', labelTone: 'alert' },
-              e23: null,
-              e13: { tone: 'grounded', label: '⊩ Still true', labelTone: 'grounded' },
-            };
-            moveCursor(wt, wt.curA, wt.docN, 0.5, 0.5, false);
-            moveCursor(wt, wt.curB, wt.docO, 0.5, 0.5, false);
-            moveCursor(wt, wt.curC, wt.docO, 0.5, 0.5, false);
+            el.artSource.dataset.state = 'neutral';
+            setBadge(el.badgeSource, 'Source', 'neutral', false);
+            setFoot(el.footSource, el.footSourceText, 'Plain file — no downstream checks', '');
           }
 
-          drawLaneWires(wo);
-          drawLaneWires(wt);
-        }
-
-        function tick(now) {
-          const dt = Math.min(100, now - lastFrame);
-          lastFrame = now;
-          if (playing) {
-            elapsed = (elapsed + dt) % TOTAL;
-            render(elapsed);
+          // Artifact 2: Launch Blogpost
+          if (state.blogBlockedValue !== null) {
+            el.artBlog.dataset.state = 'blocked';
+            setBadge(el.badgeBlog, '422 blocked', 'blocked', false);
+            if (document.activeElement !== el.inputBlog) {
+              el.inputBlog.value = fmt(state.blogBlockedValue);
+            }
+            el.inputBlog.dataset.tone = 'blocked';
+            el.blogCite.dataset.tone = 'alert';
+            el.blogCiteText.textContent = `422 mismatch: source says ${fmt(S)}`;
+            el.blogCiteTag.textContent = 'Rejected';
+            setFoot(el.footBlog, el.footBlogText, 'Blocked before reaching landing page', 'alert');
+          } else {
+            if (document.activeElement !== el.inputBlog) {
+              el.inputBlog.value = fmt(B);
+            }
+            if (on && blogMatches) {
+              el.artBlog.dataset.state = 'grounded';
+              setBadge(el.badgeBlog, 'Grounded', 'grounded', true);
+              el.inputBlog.dataset.tone = 'ok';
+              el.blogCite.dataset.tone = 'grounded';
+              el.blogCiteText.textContent = 'Witness: changelog.md';
+              el.blogCiteTag.textContent = 'Verified';
+              setFoot(el.footBlog, el.footBlogText, 'Verified against changelog.md', 'grounded');
+            } else if (on && !blogMatches) {
+              el.artBlog.dataset.state = 'drifted';
+              setBadge(el.badgeBlog, 'Drifted', 'drifted', false);
+              el.inputBlog.dataset.tone = 'stale';
+              el.blogCite.dataset.tone = 'alert';
+              el.blogCiteText.textContent = `Source updated to ${fmt(S)}`;
+              el.blogCiteTag.textContent = 'Stale';
+              setFoot(el.footBlog, el.footBlogText, 'Flagged drifted — Bot A updating', 'alert');
+            } else if (!on && blogMatches) {
+              el.artBlog.dataset.state = 'neutral';
+              setBadge(el.badgeBlog, 'Unverified', 'neutral', false);
+              el.inputBlog.dataset.tone = 'neutral';
+              el.blogCite.dataset.tone = '';
+              el.blogCiteText.textContent = 'No witness attached';
+              el.blogCiteTag.textContent = 'Static';
+              setFoot(el.footBlog, el.footBlogText, 'Matches by coincidence — never checked', '');
+            } else {
+              el.artBlog.dataset.state = 'wrong';
+              setBadge(el.badgeBlog, 'Stale', 'bad', false);
+              el.inputBlog.dataset.tone = 'bad';
+              el.blogCite.dataset.tone = 'alert';
+              el.blogCiteText.textContent = `changelog.md actually says ${fmt(S)}`;
+              el.blogCiteTag.textContent = 'Out of sync';
+              setFoot(el.footBlog, el.footBlogText, 'Stale copy — nobody notified Bot A', 'alert');
+            }
           }
-          requestAnimationFrame(tick);
+
+          // Artifact 3: Product Landing Page
+          el.lpNum.textContent = fmt(L);
+          if (on && landingMatches) {
+            el.artLanding.dataset.state = 'grounded';
+            setBadge(el.badgeLanding, 'Grounded', 'grounded', true);
+            el.lpNum.dataset.tone = 'ok';
+            setFoot(el.footLanding, el.footLandingText, 'Matches changelog.md today', 'grounded');
+          } else if (on && !landingMatches) {
+            el.artLanding.dataset.state = 'drifted';
+            setBadge(el.badgeLanding, 'Drifted', 'drifted', false);
+            el.lpNum.dataset.tone = 'stale';
+            setFoot(el.footLanding, el.footLandingText, 'Flagged drifted — Bot B updating', 'alert');
+          } else if (!on && landingMatches) {
+            el.artLanding.dataset.state = 'neutral';
+            setBadge(el.badgeLanding, 'Unverified', 'neutral', false);
+            el.lpNum.dataset.tone = '';
+            setFoot(el.footLanding, el.footLandingText, 'Trusts blogpost without checking source', '');
+          } else {
+            el.artLanding.dataset.state = 'wrong';
+            setBadge(el.badgeLanding, 'Wrong', 'bad', false);
+            el.lpNum.dataset.tone = 'bad';
+            setFoot(el.footLanding, el.footLandingText, `Live page shows ${fmt(L)} instead of ${fmt(S)}`, 'alert');
+          }
+
+          // Wires
+          if (state.blogBlockedValue !== null) {
+            state.edges.e12 = { tone: 'blocked', label: '422 blocked', labelTone: 'alert', forces: false };
+            state.edges.e23 = { tone: 'grounded', label: 'Protected', labelTone: 'grounded', forces: false };
+          } else if (on) {
+            state.edges.e12 = blogMatches
+              ? { tone: 'grounded', label: 'Grounded', labelTone: 'grounded', forces: true }
+              : { tone: 'alert', label: 'Drifted', labelTone: 'alert', forces: false };
+            state.edges.e23 = landingMatches
+              ? { tone: 'grounded', label: 'Verified', labelTone: 'grounded', forces: false }
+              : { tone: 'alert', label: 'Drifted', labelTone: 'alert', forces: false };
+          } else {
+            state.edges.e12 = { tone: 'muted', label: 'Unchecked', labelTone: 'muted', forces: false };
+            state.edges.e23 =
+              state.badHandoff && !landingMatches && L === B
+                ? { tone: 'alert', label: 'Copied error', labelTone: 'alert', forces: false }
+                : { tone: 'muted', label: 'Unchecked', labelTone: 'muted', forces: false };
+          }
+
+          drawWires(false);
         }
 
-        tabs.forEach((tab) => {
-          tab.addEventListener('click', () => {
-            const idx = Number(tab.dataset.step);
-            elapsed = STARTS[idx];
-            lastKey = '';
-            render(elapsed);
+        function reconcileWithBots(reasonHtml) {
+          const S = state.sourceLimit;
+          const needBlog = state.blogLimit !== S;
+          const needLanding = state.landingLimit !== S;
+
+          if (!needBlog && !needLanding) {
+            hideCursors();
+            renderSteadyState();
+            setLog('Grounded', 'grounded', `All three artifacts verified against <strong>changelog.md (${fmt(S)} req/min)</strong>.`, true);
+            return;
+          }
+
+          renderSteadyState();
+          setLog('Drift caught', 'alert', reasonHtml, false);
+
+          let t = 420;
+
+          if (needBlog) {
+            after(t, () => {
+              moveCursorTo(el.curA, el.inputSource, el.artSource, 'below');
+              setLog('Bot A', 'grounded', `Bot A checks the updated witness in <strong>changelog.md (${fmt(S)} req/min)</strong>.`, false);
+            });
+            t += 560;
+            after(t, () => {
+              moveCursorTo(el.curA, el.inputBlog, el.artBlog, 'below');
+              state.blogLimit = S;
+              state.badHandoff = false;
+              renderSteadyState();
+              setLog('Bot A', 'grounded', `Bot A updated <strong>launch-post</strong> to <strong>${fmt(S)} req/min</strong> and re-grounded it.`, false);
+            });
+            t += 680;
+          }
+
+          if (needLanding) {
+            after(t, () => {
+              el.curA.classList.remove('visible');
+              moveCursorTo(el.curB, el.lpNum, el.artLanding, 'below');
+              state.landingLimit = S;
+              state.badHandoff = false;
+              renderSteadyState();
+              setLog('Bot B', 'grounded', `Bot B updated <strong>acme.dev/pricing</strong> to <strong>${fmt(S)} req/min</strong>.`, false);
+            });
+            t += 780;
+          }
+
+          after(t, () => {
+            hideCursors();
+            setLog('Grounded', 'grounded', `All three artifacts are now grounded at <strong>${fmt(S)} req/min</strong>.`, true);
+          });
+        }
+
+        function handleSourceChange(newVal) {
+          const v = parseLimit(newVal);
+          if (v === null) {
+            el.inputSource.value = fmt(state.sourceLimit);
+            return;
+          }
+          clearTimers();
+          hideCursors();
+          state.blogBlockedValue = null;
+
+          if (v === state.sourceLimit && state.blogLimit === v && state.landingLimit === v) {
+            el.inputSource.value = fmt(v);
+            return;
+          }
+
+          state.sourceLimit = v;
+          state.badHandoff = false;
+          el.inputSource.value = fmt(v);
+          triggerClass(el.artSource, 'pulse-update');
+
+          if (state.tetherOn) {
+            reconcileWithBots(
+              `<strong>changelog.md</strong> changed to <strong>${fmt(v)} req/min</strong> — Tether flagged downstream drift and dispatched the bots.`,
+            );
+          } else {
+            renderSteadyState();
+            const stillOld = state.blogLimit !== v || state.landingLimit !== v;
+            if (stillOld) {
+              setLog(
+                'Silent drift',
+                'alert',
+                `<strong>changelog.md</strong> changed to <strong>${fmt(v)} req/min</strong>, but with Tether off the blogpost and pricing page still show old limits.`,
+                false,
+              );
+            } else {
+              setLog('Unchecked', '', `<strong>changelog.md</strong> set to <strong>${fmt(v)} req/min</strong>.`, false);
+            }
+          }
+        }
+
+        function handleBlogChange(newVal) {
+          const v = parseLimit(newVal);
+          if (v === null) {
+            el.inputBlog.value = fmt(state.blogLimit);
+            return;
+          }
+          clearTimers();
+          hideCursors();
+          state.blogBlockedValue = null;
+
+          if (state.tetherOn) {
+            if (v === state.sourceLimit) {
+              state.blogLimit = v;
+              renderSteadyState();
+              setLog('Grounded', 'grounded', `Claim matches <strong>changelog.md (${fmt(v)} req/min)</strong>.`, true);
+              return;
+            }
+
+            // Check-gated publish: 422 blocked!
+            state.blogBlockedValue = v;
+            renderSteadyState();
+            triggerClass(el.artBlog, 'pulse-reject');
+            moveCursorTo(el.curA, el.inputBlog, el.artBlog, 'below');
+            setLog(
+              '422 blocked',
+              'alert',
+              `Tether rejected <strong>${fmt(v)} req/min</strong> in the blogpost because <strong>changelog.md</strong> says <strong>${fmt(state.sourceLimit)} req/min</strong>.`,
+              false,
+            );
+
+            after(1450, () => {
+              state.blogBlockedValue = null;
+              state.blogLimit = state.sourceLimit;
+              renderSteadyState();
+              setLog(
+                'Grounded',
+                'grounded',
+                `Bot A restored <strong>${fmt(state.sourceLimit)} req/min</strong> from the witness. The landing page was never polluted.`,
+                true,
+              );
+            });
+
+            after(2250, () => {
+              hideCursors();
+            });
+          } else {
+            // Tether OFF: bad claim sticks and Bot B copies it straight to the landing page!
+            state.blogLimit = v;
+            renderSteadyState();
+            if (v !== state.sourceLimit) {
+              setLog(
+                'Unverified',
+                'alert',
+                `Blogpost changed to <strong>${fmt(v)} req/min</strong> without a check. Bot B trusts it and updates the landing page.`,
+                false,
+              );
+              after(450, () => {
+                moveCursorTo(el.curB, el.inputBlog, el.artBlog, 'below');
+              });
+              after(1050, () => {
+                moveCursorTo(el.curB, el.lpNum, el.artLanding, 'below');
+                state.landingLimit = v;
+                state.badHandoff = true;
+                renderSteadyState();
+                setLog(
+                  'Bad handoff',
+                  'alert',
+                  `Bot B copied <strong>${fmt(v)} req/min</strong> onto <strong>acme.dev/pricing</strong> even though changelog.md says <strong>${fmt(state.sourceLimit)}</strong>.`,
+                  false,
+                );
+              });
+              after(1950, () => {
+                hideCursors();
+              });
+            } else {
+              if (state.landingLimit !== v) {
+                after(450, () => {
+                  moveCursorTo(el.curB, el.lpNum, el.artLanding, 'below');
+                  state.landingLimit = v;
+                  state.badHandoff = false;
+                  renderSteadyState();
+                  setLog('Synced', '', `Bot B updated landing page to <strong>${fmt(v)} req/min</strong>.`, false);
+                });
+                after(1300, () => hideCursors());
+              } else {
+                setLog('Unchecked', '', `Blogpost matches <strong>${fmt(v)} req/min</strong> (unchecked).`, false);
+              }
+            }
+          }
+        }
+
+        function toggleTether() {
+          clearTimers();
+          hideCursors();
+          state.blogBlockedValue = null;
+          state.tetherOn = !state.tetherOn;
+
+          if (state.tetherOn) {
+            reconcileWithBots(
+              `Tether enabled — caught drift against <strong>changelog.md (${fmt(state.sourceLimit)} req/min)</strong> and dispatched the bots.`,
+            );
+          } else {
+            renderSteadyState();
+            setLog(
+              'Tether off',
+              '',
+              'Tether is disabled. Try editing <strong>changelog.md</strong> or introducing a typo in the blogpost.',
+              false,
+            );
+          }
+        }
+
+        // ── Event bindings ─────────────────────────────────────────
+        el.switchBtn.addEventListener('click', toggleTether);
+
+        el.presets.forEach((btn) => {
+          btn.addEventListener('click', () => {
+            handleSourceChange(Number(btn.dataset.val));
           });
         });
 
-        toggleBtn.addEventListener('click', () => {
-          playing = !playing;
-          toggleBtn.textContent = playing ? 'Pause' : 'Play';
+        let sourceDebounce = null;
+        el.inputSource.addEventListener('input', () => {
+          clearTimeout(sourceDebounce);
+          sourceDebounce = setTimeout(() => {
+            const v = parseLimit(el.inputSource.value);
+            if (v !== null && v !== state.sourceLimit) {
+              handleSourceChange(v);
+            }
+          }, 550);
         });
 
-        restartBtn.addEventListener('click', () => {
-          elapsed = 0;
-          playing = true;
-          toggleBtn.textContent = 'Pause';
-          lastKey = '';
-          render(elapsed);
+        el.inputSource.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            clearTimeout(sourceDebounce);
+            el.inputSource.blur();
+            handleSourceChange(el.inputSource.value);
+          }
         });
 
-        if (reduced) toggleBtn.textContent = 'Play';
+        el.inputSource.addEventListener('blur', () => {
+          clearTimeout(sourceDebounce);
+          handleSourceChange(el.inputSource.value);
+        });
+
+        el.inputBlog.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            el.inputBlog.blur();
+            handleBlogChange(el.inputBlog.value);
+          }
+        });
+
+        el.inputBlog.addEventListener('blur', () => {
+          const v = parseLimit(el.inputBlog.value);
+          if (v === null) {
+            el.inputBlog.value = fmt(state.blogLimit);
+            return;
+          }
+          if (v !== state.blogLimit) {
+            handleBlogChange(v);
+          }
+        });
+
+        // Quick-test actions in bottom bar
+        const sourceCycle = [500, 250, 1000, 100];
+        let cycleIdx = 0;
+        el.btnSimSource.addEventListener('click', () => {
+          let next = sourceCycle[cycleIdx % sourceCycle.length];
+          cycleIdx++;
+          if (next === state.sourceLimit) {
+            next = sourceCycle[cycleIdx % sourceCycle.length];
+            cycleIdx++;
+          }
+          handleSourceChange(next);
+        });
+
+        el.btnSimTypo.addEventListener('click', () => {
+          const bad = state.sourceLimit === 1000 ? 100 : state.sourceLimit * 10 > 9999 ? 999 : state.sourceLimit * 10;
+          handleBlogChange(bad);
+        });
+
+        el.btnReset.addEventListener('click', () => {
+          clearTimers();
+          hideCursors();
+          state.sourceLimit = 100;
+          state.blogLimit = 100;
+          state.landingLimit = 100;
+          state.blogBlockedValue = null;
+          state.badHandoff = false;
+          renderSteadyState();
+          setLog(
+            state.tetherOn ? 'Grounded' : 'Reset',
+            state.tetherOn ? 'grounded' : '',
+            'Reset all three artifacts to <strong>100 req/min</strong>.',
+            state.tetherOn,
+          );
+        });
 
         const ro = new ResizeObserver(() => {
-          wo.edgeSig = '';
-          wt.edgeSig = '';
-          lastKey = '';
-          render(elapsed);
+          state.edgeSig = '';
+          drawWires(true);
         });
-        ro.observe(wo.stage);
-        ro.observe(wt.stage);
+        ro.observe(el.stage);
 
-        render(elapsed);
-        requestAnimationFrame((now) => {
-          lastFrame = now;
-          requestAnimationFrame(tick);
-        });
+        renderSteadyState();
       })();
     </script>
   </body>
