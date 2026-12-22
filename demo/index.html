@@ -1,0 +1,3136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>tether ⊩ — Local Demo Studio</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+    />
+    <style>
+      :root {
+        --ground: #f7f6f3;
+        --surface: #ffffff;
+        --surface-muted: #f2f1ec;
+        --dark: #0a0a0a;
+        --accent: #ff5e1f;
+        --accent-deep: #c44310;
+        --accent-soft: #ff9c6e;
+        --glow: #fff1b8;
+        --ink: #1e1e1e;
+        --ink-soft: #666560;
+        --line: rgba(20, 20, 18, 0.13);
+        --line-strong: rgba(20, 20, 18, 0.28);
+        --sans: 'Inter', system-ui, -apple-system, sans-serif;
+        --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+        --hand: 'Caveat', 'Bradley Hand', cursive;
+        --ease: cubic-bezier(0.23, 1, 0.32, 1);
+        --paper-shadow:
+          0 0 0 1px rgba(20, 20, 18, 0.06),
+          0 6px 20px -8px rgba(20, 20, 18, 0.1),
+          0 16px 36px -18px rgba(20, 20, 18, 0.15);
+        --grounded-shadow:
+          0 0 0 1.5px var(--accent),
+          0 8px 22px -8px rgba(255, 94, 31, 0.2),
+          0 16px 34px -18px rgba(20, 20, 18, 0.14);
+        --alert-shadow:
+          0 0 0 1.5px var(--dark),
+          0 8px 22px -8px rgba(20, 20, 18, 0.22);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+      }
+
+      body {
+        min-height: 100svh;
+        display: grid;
+        grid-template-rows: auto auto 1fr;
+        background-color: var(--ground);
+        color: var(--ink);
+        font-family: var(--sans);
+        -webkit-font-smoothing: antialiased;
+        overflow-x: hidden;
+      }
+
+      .forces {
+        display: inline-block;
+        width: 0.92em;
+        height: 0.92em;
+        vertical-align: -0.1em;
+        flex-shrink: 0;
+      }
+
+      /* ── Top Header Bar (solid paper) ─────────────────────────── */
+      .header {
+        background: var(--ground);
+        border-bottom: 1px solid var(--line);
+        padding: 12px clamp(16px, 2.8vw, 36px);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+
+      .brand-wrap {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        color: var(--ink);
+        text-decoration: none;
+      }
+
+      .brand .forces {
+        color: var(--accent);
+        width: 15px;
+        height: 15px;
+      }
+
+      .studio-tag {
+        font-family: var(--mono);
+        font-size: 10px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        padding: 2px 7px;
+        border: 1px solid var(--line-strong);
+        color: var(--ink-soft);
+      }
+
+      .scenario-tabs {
+        display: inline-flex;
+        flex-wrap: wrap;
+        border: 1px solid var(--line-strong);
+        background: var(--surface);
+      }
+
+      .sc-tab {
+        appearance: none;
+        border: 0;
+        border-right: 1px solid var(--line);
+        background: transparent;
+        height: 34px;
+        padding: 0 13px;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ink-soft);
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        transition: background-color 140ms ease, color 140ms ease;
+      }
+
+      .sc-tab:last-child {
+        border-right: 0;
+      }
+
+      .sc-tab:hover {
+        color: var(--ink);
+        background: rgba(20, 20, 18, 0.04);
+      }
+
+      .sc-tab[aria-selected='true'] {
+        background: var(--dark);
+        color: #ffffff;
+      }
+
+      .sc-tab[aria-selected='true'] .sc-num {
+        color: var(--accent-soft);
+      }
+
+      .sc-num {
+        color: var(--accent);
+      }
+
+      .header-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .conn-pill {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        height: 34px;
+        padding: 0 12px;
+        border: 1px solid var(--line-strong);
+        background: var(--surface);
+        font-family: var(--mono);
+        font-size: 10.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ink);
+        cursor: pointer;
+        transition: border-color 140ms ease, background-color 140ms ease;
+      }
+
+      .conn-pill:hover {
+        border-color: var(--ink);
+      }
+
+      .conn-pill[data-connected='true'] {
+        border-color: var(--accent);
+      }
+
+      .conn-sq {
+        width: 7px;
+        height: 7px;
+        background: var(--ink-soft);
+        flex-shrink: 0;
+      }
+
+      .conn-pill[data-connected='true'] .conn-sq {
+        background: var(--accent);
+      }
+
+      .btn {
+        appearance: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        height: 34px;
+        padding: 0 14px;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        text-decoration: none;
+        border-radius: 0;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          background-color 150ms ease,
+          color 150ms ease,
+          border-color 150ms ease,
+          transform 130ms ease-out;
+      }
+
+      .btn:active {
+        transform: translateY(1px);
+      }
+
+      .btn:disabled {
+        opacity: 0.55;
+        cursor: wait;
+        transform: none;
+      }
+
+      .btn:focus-visible,
+      .sc-tab:focus-visible,
+      .conn-pill:focus-visible,
+      .beat-item:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      .btn-solid {
+        background: var(--accent);
+        color: #ffffff;
+        border: 1px solid var(--accent);
+      }
+
+      .btn-solid:hover:not(:disabled) {
+        background: var(--accent-deep);
+        border-color: var(--accent-deep);
+      }
+
+      .btn-outline {
+        background: var(--surface);
+        color: var(--ink);
+        border: 1px solid var(--ink);
+      }
+
+      .btn-outline:hover:not(:disabled) {
+        background: rgba(20, 20, 18, 0.06);
+      }
+
+      .btn-ghost {
+        background: transparent;
+        color: var(--ink-soft);
+        border: 1px solid var(--line-strong);
+      }
+
+      .btn-ghost:hover:not(:disabled) {
+        color: var(--ink);
+        border-color: var(--ink);
+      }
+
+      .btn-dark {
+        background: var(--dark);
+        color: #ffffff;
+        border: 1px solid var(--dark);
+      }
+
+      .btn-dark:hover:not(:disabled) {
+        background: #272725;
+      }
+
+      /* ── Collapsible Connection Bar ───────────────────────────── */
+      .conn-drawer {
+        background: #ffffff;
+        border-bottom: 1px solid var(--line);
+        padding: 12px clamp(16px, 2.8vw, 36px);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 12px 16px;
+      }
+
+      .conn-drawer[hidden] {
+        display: none;
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .field label {
+        font-family: var(--mono);
+        font-size: 9.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--ink-soft);
+      }
+
+      .field input {
+        height: 34px;
+        padding: 0 10px;
+        border: 1px solid var(--line-strong);
+        border-radius: 0;
+        background: var(--ground);
+        color: var(--ink);
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+
+      .field-url input {
+        width: 290px;
+      }
+
+      .field-token input {
+        width: 210px;
+      }
+
+      .field-space input {
+        width: 190px;
+      }
+
+      .conn-feedback {
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--ink-soft);
+        margin-left: auto;
+        align-self: center;
+      }
+
+      .conn-feedback[data-tone='ok'] {
+        color: var(--accent-deep);
+      }
+
+      .conn-feedback[data-tone='err'] {
+        color: var(--dark);
+        background: var(--glow);
+        padding: 3px 8px;
+        border: 1px solid var(--dark);
+      }
+
+      /* ── Blueprint Workspace ──────────────────────────────────── */
+      .workspace {
+        border-top: 2px solid var(--accent);
+        background-color: var(--ground);
+        background-image:
+          linear-gradient(180deg, rgba(255, 94, 31, 0.045) 0%, rgba(255, 241, 184, 0.11) 100%),
+          linear-gradient(90deg, rgba(20, 20, 18, 0.044) 1px, transparent 1px),
+          linear-gradient(rgba(20, 20, 18, 0.044) 1px, transparent 1px);
+        background-size: 100% 100%, 44px 44px, 44px 44px;
+        padding: 20px clamp(16px, 2.8vw, 36px) 28px;
+      }
+
+      .workspace-grid {
+        max-width: 1440px;
+        margin: 0 auto;
+        display: grid;
+        grid-template-columns: 290px minmax(0, 1fr) 320px;
+        gap: 22px;
+        align-items: start;
+      }
+
+      /* ── Left Rail: Scenario & Beats ──────────────────────────── */
+      .rail-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+
+      .rail-title {
+        font-family: var(--mono);
+        font-size: 10.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--ink-soft);
+      }
+
+      .scenario-blurb {
+        background: var(--surface);
+        box-shadow: var(--paper-shadow);
+        padding: 12px 14px;
+        margin-bottom: 12px;
+      }
+
+      .scenario-blurb h2 {
+        margin: 0 0 4px;
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+      }
+
+      .scenario-blurb p {
+        margin: 0;
+        font-size: 12.5px;
+        line-height: 1.45;
+        color: var(--ink-soft);
+      }
+
+      .beat-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .beat-item {
+        appearance: none;
+        width: 100%;
+        text-align: left;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        padding: 10px 12px;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        transition:
+          border-color 140ms ease,
+          box-shadow 140ms ease,
+          transform 140ms ease;
+      }
+
+      .beat-item:hover {
+        border-color: var(--line-strong);
+      }
+
+      .beat-item[aria-current='step'] {
+        border-color: var(--accent);
+        box-shadow:
+          0 0 0 1px var(--accent),
+          0 6px 18px -8px rgba(255, 94, 31, 0.25);
+      }
+
+      .beat-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .beat-bot {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-family: var(--mono);
+        font-size: 9.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+
+      .bot-chip {
+        padding: 2px 6px;
+        color: #ffffff;
+        background: var(--ink-soft);
+        white-space: nowrap;
+        flex-shrink: 0;
+        font-family: var(--mono);
+        font-size: 9.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+
+      .sheet-head .bot-chip {
+        padding: 3px 8px;
+        font-size: 10.5px;
+      }
+
+      .bot-chip[data-role='a'] { background: var(--accent); }
+      .bot-chip[data-role='b'] { background: var(--dark); }
+      .bot-chip[data-role='c'] { background: #4b4943; }
+      .bot-chip[data-role='source'] { background: #8c5a18; }
+
+      .beat-op {
+        font-family: var(--mono);
+        font-size: 9px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ink-soft);
+      }
+
+      .beat-name {
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        color: var(--ink);
+        line-height: 1.3;
+      }
+
+      .beat-status-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-family: var(--mono);
+        font-size: 9.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ink-soft);
+      }
+
+      /* ── Badges ───────────────────────────────────────────────── */
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-family: var(--mono);
+        font-size: 9.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        padding: 2px 6px;
+        border: 1px solid var(--line-strong);
+        color: var(--ink-soft);
+        white-space: nowrap;
+      }
+
+      .badge[data-tone='grounded'] {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #ffffff;
+      }
+
+      .badge[data-tone='blocked'],
+      .badge[data-tone='drifted'],
+      .badge[data-tone='error'] {
+        background: var(--dark);
+        border-color: var(--dark);
+        color: #ffffff;
+      }
+
+      .badge[data-tone='dirty'],
+      .badge[data-tone='assume'] {
+        background: var(--glow);
+        border-color: var(--accent);
+        color: var(--ink);
+      }
+
+      /* ── Center Stage: Active Bot Card + Result Visualization ─── */
+      .center-col {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .cue-strip {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 12px;
+        padding-left: 4px;
+      }
+
+      .cue-text {
+        margin: 0;
+        font-family: var(--hand);
+        font-size: 22px;
+        font-weight: 500;
+        line-height: 1.12;
+        color: #4d4a44;
+        transform: rotate(-0.6deg);
+        transform-origin: left bottom;
+      }
+
+      .cue-text em {
+        font-style: normal;
+        font-weight: 600;
+        color: var(--accent-deep);
+        background-image: linear-gradient(transparent 84%, rgba(255, 94, 31, 0.34) 84%);
+      }
+
+      .sheet {
+        position: relative;
+        background: var(--surface);
+        box-shadow: var(--paper-shadow);
+        display: flex;
+        flex-direction: column;
+      }
+
+      .sheet[data-state='grounded'] {
+        box-shadow: var(--grounded-shadow);
+      }
+
+      .sheet[data-state='blocked'],
+      .sheet[data-state='drifted'],
+      .sheet[data-state='error'] {
+        box-shadow: var(--alert-shadow);
+      }
+
+      .sheet .corner {
+        position: absolute;
+        width: 9px;
+        height: 9px;
+        border-color: var(--accent);
+        border-style: solid;
+        border-width: 0;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 180ms ease;
+      }
+
+      .sheet[data-state='grounded'] .corner {
+        opacity: 1;
+      }
+
+      .c-tl { top: -2px; left: -2px; border-top-width: 2px; border-left-width: 2px; }
+      .c-tr { top: -2px; right: -2px; border-top-width: 2px; border-right-width: 2px; }
+      .c-bl { bottom: -2px; left: -2px; border-bottom-width: 2px; border-left-width: 2px; }
+      .c-br { bottom: -2px; right: -2px; border-bottom-width: 2px; border-right-width: 2px; }
+
+      @keyframes reject-nudge {
+        0%, 100% { transform: translateX(0); }
+        24% { transform: translateX(-4px); }
+        58% { transform: translateX(3px); }
+      }
+
+      .sheet.pulse-reject {
+        animation: reject-nudge 320ms ease-out;
+      }
+
+      .sheet-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 11px 16px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .sheet-head-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .sheet-title {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.022em;
+        margin: 0;
+      }
+
+      .http-preview {
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--ink-soft);
+        background: var(--ground);
+        border: 1px solid var(--line);
+        padding: 3px 8px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 340px;
+      }
+
+      .sheet-body {
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .action-desc {
+        margin: 0;
+        font-size: 13.5px;
+        line-height: 1.48;
+        color: var(--ink-soft);
+      }
+
+      .editor-meta-row {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 10px;
+      }
+
+      .editor-field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .editor-field label {
+        font-family: var(--mono);
+        font-size: 9.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--ink-soft);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .editor-field input,
+      .editor-field select {
+        height: 34px;
+        padding: 0 10px;
+        border: 1px solid var(--line-strong);
+        border-radius: 0;
+        background: var(--ground);
+        color: var(--ink);
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+
+      .code-editor {
+        width: 100%;
+        min-height: 158px;
+        padding: 12px 14px;
+        border: 1px solid var(--line-strong);
+        border-radius: 0;
+        background: #faf9f6;
+        color: var(--ink);
+        font-family: var(--mono);
+        font-size: 12.5px;
+        line-height: 1.55;
+        resize: vertical;
+        tab-size: 2;
+      }
+
+      .code-editor:focus {
+        background: #ffffff;
+        border-color: var(--accent);
+      }
+
+      .quick-variants {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .variant-btn {
+        appearance: none;
+        background: var(--ground);
+        border: 1px solid var(--line-strong);
+        padding: 3px 8px;
+        font-family: var(--mono);
+        font-size: 9.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ink-soft);
+        cursor: pointer;
+        transition: all 140ms ease;
+      }
+
+      .variant-btn:hover {
+        color: var(--ink);
+        border-color: var(--ink);
+      }
+
+      .sheet-actions {
+        padding: 11px 16px;
+        border-top: 1px solid var(--line);
+        background: rgba(247, 246, 243, 0.72);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .actions-left,
+      .actions-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .kbd-hint {
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--ink-soft);
+      }
+
+      /* ── Result Visualization Card ────────────────────────────── */
+      .result-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 16px;
+        font-family: var(--mono);
+        font-size: 11px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        border-bottom: 1px solid var(--line);
+        background: var(--ground);
+        color: var(--ink);
+      }
+
+      .result-banner[data-tone='grounded'] {
+        background: var(--accent);
+        border-bottom-color: var(--accent);
+        color: #ffffff;
+      }
+
+      .result-banner[data-tone='blocked'],
+      .result-banner[data-tone='drifted'],
+      .result-banner[data-tone='error'] {
+        background: var(--dark);
+        border-bottom-color: var(--dark);
+        color: #ffffff;
+      }
+
+      .result-banner[data-tone='dirty'] {
+        background: var(--glow);
+        border-bottom-color: var(--accent);
+        color: var(--ink);
+      }
+
+      .result-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+      }
+
+      .result-stats {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 10px;
+        opacity: 0.9;
+      }
+
+      .result-body {
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .result-empty {
+        padding: 20px 16px;
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: var(--ink-soft);
+        text-align: center;
+      }
+
+      .claim-group-label {
+        font-family: var(--mono);
+        font-size: 9.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--ink-soft);
+        margin-bottom: 6px;
+      }
+
+      .claim-list {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .claim-card {
+        border: 1px solid var(--line);
+        border-left: 3px solid var(--accent);
+        background: #faf9f6;
+        padding: 9px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .claim-card[data-kind='failed'] {
+        border-left-color: var(--dark);
+        background: rgba(10, 10, 10, 0.04);
+      }
+
+      .claim-card[data-kind='assume'] {
+        border-left-color: #c28a10;
+        background: rgba(255, 241, 184, 0.35);
+      }
+
+      .claim-card[data-kind='drifted'] {
+        border-left-color: var(--dark);
+        background: rgba(10, 10, 10, 0.05);
+      }
+
+      .claim-card[data-kind='dirty'] {
+        border-left-color: var(--accent);
+        background: rgba(255, 241, 184, 0.42);
+      }
+
+      .claim-text {
+        font-size: 13.5px;
+        font-weight: 500;
+        line-height: 1.4;
+        color: var(--ink);
+      }
+
+      .claim-card[data-kind='failed'] .claim-text {
+        text-decoration: line-through;
+        color: var(--ink-soft);
+      }
+
+      .claim-reason {
+        font-family: var(--mono);
+        font-size: 11px;
+        line-height: 1.45;
+        color: var(--dark);
+      }
+
+      .claim-cites {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--ink-soft);
+      }
+
+      .cite-chip {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        padding: 1px 6px;
+        color: var(--accent-deep);
+        word-break: break-all;
+      }
+
+      .result-summary-note {
+        margin: 0;
+        padding: 9px 12px;
+        font-size: 12.5px;
+        line-height: 1.45;
+        background: var(--ground);
+        border-left: 2px solid var(--line-strong);
+        color: var(--ink-soft);
+      }
+
+      .result-summary-note strong {
+        color: var(--ink);
+      }
+
+      .markdown-preview {
+        margin: 0;
+        padding: 12px 14px;
+        background: #faf9f6;
+        border: 1px solid var(--line-strong);
+        font-family: var(--mono);
+        font-size: 11.5px;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        word-break: break-word;
+        color: var(--ink);
+        max-height: 280px;
+        overflow-y: auto;
+      }
+
+      .cite-chip[data-kind='brief'] {
+        background: var(--glow);
+        border-color: var(--accent);
+        color: var(--ink);
+        font-weight: 500;
+      }
+
+      .raw-toggle {
+        margin-top: 2px;
+      }
+
+      .raw-toggle summary {
+        font-family: var(--mono);
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--ink-soft);
+        cursor: pointer;
+        user-select: none;
+      }
+
+      .raw-json {
+        margin: 8px 0 0;
+        padding: 10px 12px;
+        background: var(--dark);
+        color: #f3f2ee;
+        font-family: var(--mono);
+        font-size: 11px;
+        line-height: 1.45;
+        overflow-x: auto;
+        max-height: 240px;
+      }
+
+      /* ── Right Rail: Live Space Graph & Ledger ────────────────── */
+      .ledger {
+        background: var(--surface);
+        box-shadow: var(--paper-shadow);
+        display: flex;
+        flex-direction: column;
+      }
+
+      .ledger-hdr {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 11px 14px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .ledger-hdr h3 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+      }
+
+      .ledger-space {
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--accent-deep);
+        text-transform: uppercase;
+      }
+
+      .ledger-section {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .ledger-sec-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-family: var(--mono);
+        font-size: 9.5px;
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--ink-soft);
+      }
+
+      .ledger-row {
+        appearance: none;
+        width: 100%;
+        text-align: left;
+        border: 1px solid var(--line);
+        background: var(--ground);
+        padding: 7px 9px;
+        cursor: pointer;
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+        transition: border-color 140ms ease, background-color 140ms ease;
+      }
+
+      .ledger-row:hover {
+        border-color: var(--ink);
+        background: #ffffff;
+      }
+
+      .ledger-row-main {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .ledger-path {
+        font-family: var(--mono);
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--ink);
+        word-break: break-all;
+      }
+
+      .ledger-sub {
+        font-family: var(--mono);
+        font-size: 9.5px;
+        color: var(--ink-soft);
+      }
+
+      .ledger-empty {
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--ink-soft);
+        padding: 4px 0;
+      }
+
+      .inspector-box {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--line);
+        background: #faf9f6;
+      }
+
+      .inspector-box[hidden] {
+        display: none;
+      }
+
+      .inspector-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 6px;
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--ink);
+      }
+
+      .inspector-close {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        font-family: var(--mono);
+        font-size: 10px;
+        text-transform: uppercase;
+        color: var(--ink-soft);
+        cursor: pointer;
+      }
+
+      .inspector-pre {
+        margin: 0;
+        padding: 8px 10px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        font-family: var(--mono);
+        font-size: 10.5px;
+        line-height: 1.45;
+        white-space: pre-wrap;
+        word-break: break-word;
+        max-height: 180px;
+        overflow-y: auto;
+      }
+
+      .ledger-foot {
+        padding: 10px 14px;
+        background: var(--ground);
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        font-family: var(--mono);
+        font-size: 9.5px;
+        text-transform: uppercase;
+        color: var(--ink-soft);
+      }
+
+      .stat-cell strong {
+        display: block;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--ink);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .ledger-actions {
+        padding: 10px 14px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        gap: 8px;
+      }
+
+      .ledger-actions .btn {
+        flex: 1;
+        height: 30px;
+        font-size: 9.5px;
+        padding: 0 8px;
+      }
+
+      /* ── Responsive ───────────────────────────────────────────── */
+      @media (max-width: 1180px) {
+        .workspace-grid {
+          grid-template-columns: 260px minmax(0, 1fr);
+        }
+
+        .ledger-col {
+          grid-column: 1 / -1;
+        }
+      }
+
+      @media (max-width: 820px) {
+        .workspace-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .field-url input,
+        .field-token input,
+        .field-space input {
+          width: 100%;
+        }
+
+        .field {
+          flex: 1 1 200px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand-wrap">
+        <a class="brand" href="#" aria-label="tether">
+          <svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
+          </svg>
+          tether
+        </a>
+        <span class="studio-tag">Local Demo Studio</span>
+      </div>
+
+      <nav class="scenario-tabs" id="scenario-tabs" role="tablist" aria-label="Demo use cases"></nav>
+
+      <div class="header-right">
+        <button class="conn-pill" id="btn-toggle-conn" type="button" data-connected="false">
+          <span class="conn-sq" aria-hidden="true"></span>
+          <span id="conn-pill-text">Not connected</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="conn-drawer" id="conn-drawer" aria-label="Tether connection settings">
+      <div class="field field-url">
+        <label for="inp-url">Tether Worker URL</label>
+        <input id="inp-url" type="url" placeholder="https://tether.your-subdomain.workers.dev" />
+      </div>
+      <div class="field field-token">
+        <label for="inp-token">Bearer AUTH_TOKEN (optional)</label>
+        <input id="inp-token" type="password" placeholder="Optional bearer token" />
+      </div>
+      <div class="field field-space">
+        <label for="inp-space">Tether</label>
+        <input id="inp-space" type="text" placeholder="demo-release-room" />
+      </div>
+      <button class="btn btn-solid" id="btn-connect" type="button">Test & Connect</button>
+      <button class="btn btn-ghost" id="btn-reset-space" type="button">Reset tether</button>
+      <a class="btn btn-ghost" id="link-wiki-ui" href="#" target="_blank" rel="noreferrer">Tether UI ↗</a>
+      <span class="conn-feedback" id="conn-feedback">Enter your Tether URL (local or Cloudflare) to begin</span>
+    </section>
+
+    <main class="workspace">
+      <div class="workspace-grid">
+        <!-- ── Left Rail: Beat Script ───────────────────────────── -->
+        <aside aria-label="Scenario beats">
+          <div class="rail-head">
+            <span class="rail-title">Scenario Script</span>
+            <span class="rail-title" id="beat-progress">0 / 0</span>
+          </div>
+          <div class="scenario-blurb">
+            <h2 id="scenario-title"></h2>
+            <p id="scenario-desc"></p>
+          </div>
+          <div class="beat-list" id="beat-list"></div>
+        </aside>
+
+        <!-- ── Center Stage: Active Bot & Live Result ───────────── -->
+        <section class="center-col" aria-label="Active bot action and live verification result">
+          <div class="cue-strip">
+            <p class="cue-text" id="director-cue"></p>
+          </div>
+
+          <article class="sheet" id="action-sheet">
+            <div class="sheet-head">
+              <div class="sheet-head-left">
+                <span class="bot-chip" id="active-bot-chip"></span>
+                <h1 class="sheet-title" id="active-beat-title"></h1>
+              </div>
+              <span class="http-preview" id="http-preview"></span>
+            </div>
+
+            <div class="sheet-body">
+              <p class="action-desc" id="active-beat-desc"></p>
+              <div class="editor-meta-row" id="editor-meta-row"></div>
+              <div class="editor-field" id="editor-source-wrap">
+                <label for="editor-source">
+                  <span id="editor-source-label">Brief content (.brief)</span>
+                  <span class="quick-variants" id="quick-variants"></span>
+                </label>
+                <textarea class="code-editor" id="editor-source" spellcheck="false"></textarea>
+              </div>
+            </div>
+
+            <div class="sheet-actions">
+              <div class="actions-left">
+                <button class="btn btn-solid" id="btn-run-beat" type="button">Run beat ▸</button>
+                <button class="btn btn-ghost" id="btn-restore-beat" type="button">Restore default</button>
+                <span class="kbd-hint">⌘/Ctrl + Enter</span>
+              </div>
+              <div class="actions-right">
+                <button class="btn btn-outline" id="btn-prev-beat" type="button">← Prev</button>
+                <button class="btn btn-dark" id="btn-next-beat" type="button">Next beat →</button>
+              </div>
+            </div>
+          </article>
+
+          <article class="sheet" id="result-sheet" data-state="neutral">
+            <b class="corner c-tl" aria-hidden="true"></b>
+            <b class="corner c-tr" aria-hidden="true"></b>
+            <b class="corner c-bl" aria-hidden="true"></b>
+            <b class="corner c-br" aria-hidden="true"></b>
+            <div class="result-banner" id="result-banner">
+              <span class="result-title" id="result-title">Awaiting execution</span>
+              <span class="result-stats" id="result-stats"></span>
+            </div>
+            <div id="result-content">
+              <div class="result-empty">
+                Connect to a Tether instance above and click <strong>Run beat ▸</strong> to execute this bot action live.
+              </div>
+            </div>
+          </article>
+        </section>
+
+        <!-- ── Right Rail: Live Tether Ledger ───────────────────── -->
+        <aside class="ledger-col" aria-label="Live Tether state">
+          <div class="rail-head">
+            <span class="rail-title">Live Tether</span>
+            <span class="rail-title">passive view</span>
+          </div>
+          <div class="ledger">
+            <div class="ledger-hdr">
+              <h3>Tether ledger</h3>
+              <span class="ledger-space" id="ledger-space-label">—</span>
+            </div>
+
+            <div class="inspector-box" id="inspector-box" hidden>
+              <div class="inspector-head">
+                <strong id="inspector-title"></strong>
+                <button class="inspector-close" id="inspector-close" type="button">Close ✕</button>
+              </div>
+              <pre class="inspector-pre" id="inspector-pre"></pre>
+            </div>
+
+            <div class="ledger-section">
+              <div class="ledger-sec-title">
+                <span>Briefs</span>
+                <span id="count-notes-badge">0</span>
+              </div>
+              <div id="ledger-notes">
+                <div class="ledger-empty">No briefs indexed yet.</div>
+              </div>
+            </div>
+
+            <div class="ledger-section">
+              <div class="ledger-sec-title">
+                <span>Witnesses</span>
+                <span id="count-witnesses-badge">0</span>
+              </div>
+              <div id="ledger-witnesses">
+                <div class="ledger-empty">No witnesses stored yet.</div>
+              </div>
+            </div>
+
+            <div class="ledger-foot">
+              <div class="stat-cell"><strong id="stat-edges">0</strong>Edges</div>
+              <div class="stat-cell"><strong id="stat-cache">0</strong>Oracle cache</div>
+              <div class="stat-cell"><strong id="stat-dirty">0</strong>Dirty briefs</div>
+            </div>
+
+            <div class="ledger-actions">
+              <button class="btn btn-ghost" id="btn-refresh-ledger" type="button">Refresh</button>
+              <button class="btn btn-ghost" id="btn-clear-ledger" type="button">Reset tether</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <script>
+      (() => {
+        const FORCES_SVG =
+          '<svg class="forces" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2 1.5V10.5M5 1.5V10.5M5 6H11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg>';
+
+        // ── The 5 Demo Use Cases ───────────────────────────────────
+        const SCENARIOS = [
+          {
+            id: 'release-room',
+            num: '01',
+            shortTitle: 'Release Room',
+            title: 'Brief-Citing-Brief Handoff & Transitive Drift',
+            defaultSpace: 'demo-release-room',
+            description:
+              'Bot A grounds release/summary in changelog.md (after Tether bounces a hallucination with 422). Bot B then grounds blog/announcement directly against release/summary as a witness — inheriting assumptions, creating backlinks, and catching transitive partial drift on read when the changelog changes.',
+            beats: [
+              {
+                id: 'rr-1',
+                bot: 'Source',
+                role: 'source',
+                op: 'put_witness',
+                title: 'Ingest live changelog.md (100 req/min)',
+                cue: 'First, put the ground-truth <em>changelog.md</em> into the tether as a content-addressed witness.',
+                desc: 'Stores docs/changelog.md as raw evidence in the tether. Bot A will cite this URI directly in release/summary.',
+                uri: 'docs/changelog.md',
+                content: `# v2.4 Release Changelog
+
+## Pro Plan Limits
+- Pro rate limit: 100 requests per minute
+- Burst window: 60 seconds
+- Streaming responses: enabled
+`,
+              },
+              {
+                id: 'rr-2',
+                bot: 'Bot A',
+                role: 'a',
+                op: 'publish',
+                title: 'Publish release/summary with hallucinated limit (1000)',
+                cue: 'Watch Tether bounce the bad claim with <em>422</em> before it ever reaches Bot B.',
+                desc: 'Bot A misreads 100 as 1000 requests per minute and tries to publish release/summary. Feel free to edit the claim text before running.',
+                path: 'release/summary',
+                source: `(assume "Enterprise tier limits are negotiated separately")
+
+(claim "The Pro rate limit in v2.4 is 1000 requests per minute"
+  (witness "docs/changelog.md"))
+
+(claim "Streaming responses are enabled in v2.4"
+  (witness "docs/changelog.md"))
+`,
+                variants: [
+                  {
+                    label: 'Bad claim (1000)',
+                    source: `(assume "Enterprise tier limits are negotiated separately")
+
+(claim "The Pro rate limit in v2.4 is 1000 requests per minute"
+  (witness "docs/changelog.md"))
+
+(claim "Streaming responses are enabled in v2.4"
+  (witness "docs/changelog.md"))
+`,
+                  },
+                  {
+                    label: 'Fixed claim (100)',
+                    source: `(assume "Enterprise tier limits are negotiated separately")
+
+(claim "The Pro rate limit in v2.4 is 100 requests per minute"
+  (witness "docs/changelog.md"))
+
+(claim "Streaming responses are enabled in v2.4"
+  (witness "docs/changelog.md"))
+`,
+                  },
+                ],
+              },
+              {
+                id: 'rr-3',
+                bot: 'Bot A',
+                role: 'a',
+                op: 'publish',
+                title: 'Fix release/summary to 100 req/min and publish',
+                cue: 'Now Bot A fixes the digit — the <em>warm oracle cache</em> reuses the already-verified streaming claim.',
+                desc: 'Bot A corrects 1000 to 100 requests per minute and retries publish. All claims verify true and release/summary is indexed at an extensionless path.',
+                path: 'release/summary',
+                source: `(assume "Enterprise tier limits are negotiated separately")
+
+(claim "The Pro rate limit in v2.4 is 100 requests per minute"
+  (witness "docs/changelog.md"))
+
+(claim "Streaming responses are enabled in v2.4"
+  (witness "docs/changelog.md"))
+`,
+              },
+              {
+                id: 'rr-4',
+                bot: 'Bot B',
+                role: 'b',
+                op: 'publish',
+                title: 'Cite release/summary as a witness in blog/announcement',
+                cue: 'Bot B cites <em>(witness "release/summary")</em> directly — Tether verbalizes Bot A’s brief, rolls up assumptions, and adds a backlink.',
+                desc: 'Instead of re-reading docs/changelog.md, Bot B builds blog/announcement directly on release/summary. Tether feeds release/summary’s deterministic Markdown witness view to Jev and records the brief-to-brief edge.',
+                path: 'blog/announcement',
+                source: `(assume "The launch blog post will go live on Tuesday at 9am PT")
+
+(claim "In v2.4, the Pro rate limit is 100 requests per minute"
+  (witness "release/summary"))
+
+(claim "In v2.4, streaming responses are enabled"
+  (witness "release/summary"))
+`,
+                variants: [
+                  {
+                    label: 'Valid brief citation',
+                    source: `(assume "The launch blog post will go live on Tuesday at 9am PT")
+
+(claim "In v2.4, the Pro rate limit is 100 requests per minute"
+  (witness "release/summary"))
+
+(claim "In v2.4, streaming responses are enabled"
+  (witness "release/summary"))
+`,
+                  },
+                  {
+                    label: 'Test self-cycle (400)',
+                    source: `(claim "The launch post cites itself"
+  (witness "blog/announcement"))
+`,
+                  },
+                ],
+              },
+              {
+                id: 'rr-5',
+                bot: 'Release Edit',
+                role: 'source',
+                op: 'put_witness',
+                title: 'Update changelog.md to 500 req/min (transitive dirty)',
+                cue: 'Later, the team raises Pro to <em>500 req/min</em>. Watch Tether transitively dirty <em>both</em> release/summary and blog/announcement.',
+                desc: 'Updating docs/changelog.md walks the brief graph transitively: both release/summary and downstream blog/announcement are cheaply marked dirty without running the oracle yet.',
+                uri: 'docs/changelog.md',
+                content: `# v2.4 Release Changelog (Updated)
+
+## Pro Plan Limits
+- Pro rate limit: 500 requests per minute
+- Burst window: 60 seconds
+- Streaming responses: enabled
+`,
+              },
+              {
+                id: 'rr-6',
+                bot: 'Bot C',
+                role: 'c',
+                op: 'get_brief',
+                title: 'Read blog/announcement (topological repair + partial drift)',
+                cue: 'Bot C reads <em>blog/announcement</em> — Tether repairs release/summary first, drops only the drifted 100 req/min claim, and renders a live STALE view.',
+                desc: 'Reading blog/announcement triggers topological read-repair: release/summary repairs first (omitting the broken 100 req/min claim from its witness view while keeping streaming), then blog/announcement re-checks and returns its verbalized Markdown with a STALE banner.',
+                path: 'blog/announcement',
+              },
+            ],
+          },
+
+          {
+            id: 'fact-check',
+            num: '02',
+            shortTitle: 'Fact-Check Swarm',
+            title: 'Newsroom Fact-Check Swarm',
+            defaultSpace: 'demo-fact-check',
+            description:
+              'Bi-directional critique without clobbering, facts separated from explicit (assume ...) statements, and live drift detection when an incident status changes.',
+            beats: [
+              {
+                id: 'fc-1',
+                bot: 'Status Page',
+                role: 'source',
+                op: 'put_witness',
+                title: 'Snapshot official status page (Investigating)',
+                cue: 'Seed the primary incident status page witness before the bots report on it.',
+                desc: 'Ingests incidents/api-outage.txt showing an active us-east-1 502 incident with no official ETA.',
+                uri: 'incidents/api-outage.txt',
+                content: `Incident #409 — API Gateway Errors
+Status: Investigating
+Started: 14:10 UTC
+Region: us-east-1
+Summary: Elevated HTTP 502 errors affecting API requests in us-east-1. Root cause is under investigation. No official ETA yet.
+`,
+              },
+              {
+                id: 'fc-2',
+                bot: 'Bot 1 / Scout',
+                role: 'a',
+                op: 'publish',
+                title: 'Publish verified status + explicit (assume ...)',
+                cue: 'Scout verifies the outage fact and tags the unconfirmed ETA rumor as an explicit <em>(assume ...)</em>.',
+                desc: 'Verified facts and unverified assumptions stay strictly separated in Tether.',
+                path: 'newsroom/scout-report',
+                source: `(assume "Unconfirmed chat rumor estimates recovery within 2 hours")
+
+(claim "The incident status is currently Investigating"
+  (witness "incidents/api-outage.txt"))
+
+(claim "Elevated HTTP 502 errors are affecting us-east-1"
+  (witness "incidents/api-outage.txt"))
+`,
+              },
+              {
+                id: 'fc-3',
+                bot: 'Bot 2 / Critic',
+                role: 'b',
+                op: 'publish',
+                title: 'Attach bi-directional critique without overwriting',
+                cue: 'Bot 2 links a second brief to the <em>same witness</em> — bi-directional edges connect both bots automatically.',
+                desc: 'Critic publishes a separate brief emphasizing that no official ETA exists yet, without modifying Scout’s brief.',
+                path: 'newsroom/critic-check',
+                source: `(claim "The status page states there is no official ETA yet"
+  (witness "incidents/api-outage.txt"))
+`,
+              },
+              {
+                id: 'fc-4',
+                bot: 'Status Update',
+                role: 'source',
+                op: 'put_witness',
+                title: 'Status flips to Resolved (expired TLS cert)',
+                cue: 'Twenty minutes later, the incident resolves — watch <em>both</em> citing briefs get dirtied at once.',
+                desc: 'Updating incidents/api-outage.txt marks both newsroom/scout-report and newsroom/critic-check dirty via the bi-directional edge index.',
+                uri: 'incidents/api-outage.txt',
+                content: `Incident #409 — API Gateway Errors
+Status: Resolved
+Resolved at: 14:42 UTC
+Region: us-east-1
+Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS certificate. The certificate was rotated and traffic has returned to normal.
+`,
+              },
+              {
+                id: 'fc-5',
+                bot: 'Bot 3 / Briefing',
+                role: 'c',
+                op: 'about',
+                title: 'Briefing bot asks about(incidents/api-outage.txt)',
+                cue: 'Next read repairs both briefs on demand — surfacing <em>drifted</em> briefs and preserving only what still holds.',
+                desc: 'Bot 3 queries everything citing incidents/api-outage.txt and immediately sees which briefs drifted.',
+                uri: 'incidents/api-outage.txt',
+              },
+            ],
+          },
+
+          {
+            id: 'codebase-memory',
+            num: '03',
+            shortTitle: 'Codebase Memory',
+            title: 'Codebase Memory That Never Rots',
+            defaultSpace: 'demo-codebase',
+            description:
+              'Ground an architectural auth invariant directly against a live public GitHub source file (comnik/tether/src/index.ts) with zero manual upload — Tether auto-fetches the URL into R2 and catches drift the moment a refactor breaks it.',
+            beats: [
+              {
+                id: 'cb-1',
+                bot: 'Reviewer Bot',
+                role: 'a',
+                op: 'publish',
+                title: 'Auto-fetch live GitHub src/index.ts & ground auth invariant',
+                cue: 'No <em>put_witness</em> needed — Tether auto-fetches <em>github.com/comnik/tether/blob/main/src/index.ts</em> straight into R2 and verifies the auth invariant against real code.',
+                desc: 'Publishes architecture/auth citing Tether’s own public GitHub router URL. Tether rewrites the blob URL to raw.githubusercontent.com, caches it in R2 with its ETag, and verifies both claims live.',
+                path: 'architecture/auth',
+                source: `(claim "GET /health returns ok true without calling checkBearerAuth"
+  (witness "https://github.com/comnik/tether/blob/main/src/index.ts"))
+
+(claim "The fetch handler runs checkBearerAuth before routing /mcp to handleMcpRequest"
+  (witness "https://github.com/comnik/tether/blob/main/src/index.ts"))
+`,
+                variants: [
+                  {
+                    label: 'Valid invariant (200)',
+                    source: `(claim "GET /health returns ok true without calling checkBearerAuth"
+  (witness "https://github.com/comnik/tether/blob/main/src/index.ts"))
+
+(claim "The fetch handler runs checkBearerAuth before routing /mcp to handleMcpRequest"
+  (witness "https://github.com/comnik/tether/blob/main/src/index.ts"))
+`,
+                  },
+                  {
+                    label: 'False invariant (422)',
+                    source: `(claim "GET /health calls checkBearerAuth before returning ok true"
+  (witness "https://github.com/comnik/tether/blob/main/src/index.ts"))
+`,
+                  },
+                ],
+              },
+              {
+                id: 'cb-2',
+                bot: 'Coding Bot',
+                role: 'b',
+                op: 'about',
+                title: 'Query about(github.com/…/src/index.ts) before editing',
+                cue: 'Before touching the router, Coding Bot asks Tether for every live verified invariant tethered to that GitHub URL.',
+                desc: 'Look in the right-hand Tether Ledger: the external GitHub URL was automatically tracked as a URL witness (revalidated via 5-min TTL or GitHub push webhooks).',
+                uri: 'https://github.com/comnik/tether/blob/main/src/index.ts',
+              },
+              {
+                id: 'cb-3',
+                bot: 'Merged PR',
+                role: 'source',
+                op: 'put_witness',
+                title: 'Simulate PR routing /mcp before checkBearerAuth',
+                cue: 'Now simulate a merged PR (or GitHub push webhook) that accidentally moves <em>/mcp</em> above <em>checkBearerAuth</em> — dirtying architecture/auth.',
+                desc: 'Updates the tracked GitHub URL witness to a refactored src/index.ts where /mcp runs before checkBearerAuth(request, env). Tether cheaply marks architecture/auth dirty without burning oracle calls yet.',
+                uri: 'https://github.com/comnik/tether/blob/main/src/index.ts',
+                content: `export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (request.method === "GET" && url.pathname === "/health") {
+      return Response.json({ ok: true, service: "tether", auth_enabled: Boolean(env.AUTH_TOKEN) });
+    }
+
+    // Accidental refactor: /mcp moved above checkBearerAuth!
+    if (url.pathname === "/mcp") {
+      return await handleMcpRequest(request, env, ctx);
+    }
+
+    const authError = checkBearerAuth(request, env);
+    if (authError) {
+      return authError;
+    }
+
+    return Response.json({ error: "not found" }, { status: 404 });
+  },
+};
+`,
+              },
+              {
+                id: 'cb-4',
+                bot: 'Coding Bot',
+                role: 'b',
+                op: 'about',
+                title: 'Re-run about(github.com/…/src/index.ts) — drift caught',
+                cue: 'Instead of trusting stale repo notes, Tether immediately warns: <em>architecture/auth just drifted</em> while keeping the still-true /health claim.',
+                desc: 'Lazy read-repair re-checks architecture/auth against the updated router and flags the broken /mcp auth invariant.',
+                uri: 'https://github.com/comnik/tether/blob/main/src/index.ts',
+              },
+            ],
+          },
+
+          {
+            id: 'competitive-intel',
+            num: '04',
+            shortTitle: 'Competitive Intel',
+            title: 'Live BM25 Truth Index',
+            defaultSpace: 'demo-intel',
+            description:
+              'Track multiple competitors with grounded briefs and query across the tether with full-text search — when one competitor raises prices, only that brief drifts while the rest stay green.',
+            beats: [
+              {
+                id: 'ci-1',
+                bot: 'Scout A',
+                role: 'source',
+                op: 'put_witness',
+                title: 'Snapshot Alpha Cloud pricing ($29 Pro)',
+                cue: 'Ingest competitor Alpha Cloud’s pricing page as a witness.',
+                desc: 'Stores intel/alpha-pricing.txt with Free and Pro pricing.',
+                uri: 'intel/alpha-pricing.txt',
+                content: `Alpha Cloud Pricing
+- Free tier: 10000 requests per month
+- Pro tier: 29 USD per month with 500000 requests
+`,
+              },
+              {
+                id: 'ci-2',
+                bot: 'Scout A',
+                role: 'a',
+                op: 'publish',
+                title: 'Publish grounded Alpha Cloud brief',
+                cue: 'Scout A indexes verified claims about <em>Alpha Cloud</em>.',
+                desc: 'Publishes intel/alpha witnessed against intel/alpha-pricing.txt.',
+                path: 'intel/alpha',
+                source: `(claim "Alpha Cloud Pro tier costs 29 USD per month"
+  (witness "intel/alpha-pricing.txt"))
+
+(claim "Alpha Cloud Free tier includes 10000 requests per month"
+  (witness "intel/alpha-pricing.txt"))
+`,
+              },
+              {
+                id: 'ci-3',
+                bot: 'Scout B',
+                role: 'source',
+                op: 'put_witness',
+                title: 'Snapshot Beta Cloud pricing ($49 Pro)',
+                cue: 'Ingest a second competitor, <em>Beta Cloud</em>, for comparison.',
+                desc: 'Stores intel/beta-pricing.txt.',
+                uri: 'intel/beta-pricing.txt',
+                content: `Beta Cloud Pricing
+- Free tier: 5000 requests per month
+- Pro tier: 49 USD per month with 1000000 requests
+`,
+              },
+              {
+                id: 'ci-4',
+                bot: 'Scout B',
+                role: 'b',
+                op: 'publish',
+                title: 'Publish grounded Beta Cloud brief',
+                cue: 'Scout B grounds <em>Beta Cloud</em> into the same shared truth index.',
+                desc: 'Publishes intel/beta witnessed against intel/beta-pricing.txt.',
+                path: 'intel/beta',
+                source: `(claim "Beta Cloud Pro tier costs 49 USD per month"
+  (witness "intel/beta-pricing.txt"))
+
+(claim "Beta Cloud Free tier includes 5000 requests per month"
+  (witness "intel/beta-pricing.txt"))
+`,
+              },
+              {
+                id: 'ci-5',
+                bot: 'Strategy Bot',
+                role: 'c',
+                op: 'search',
+                title: 'Search "Pro tier" across the tether',
+                cue: 'A single <em>BM25 search</em> returns live verified claims from both competitors.',
+                desc: 'Runs GET /tethers/:tether/search?q=Pro tier — both Alpha and Beta claims come back live and verified.',
+                query: 'Pro tier',
+                kind: 'all',
+              },
+              {
+                id: 'ci-6',
+                bot: 'Price Hike',
+                role: 'source',
+                op: 'put_witness',
+                title: 'Alpha Cloud quietly raises Pro to $59/mo',
+                cue: 'Alpha raises Pro from $29 to <em>$59/mo</em> — only Alpha’s brief is marked dirty.',
+                desc: 'Updates intel/alpha-pricing.txt; intel/beta remains completely clean.',
+                uri: 'intel/alpha-pricing.txt',
+                content: `Alpha Cloud Pricing
+- Free tier: 10000 requests per month
+- Pro tier: 59 USD per month with 500000 requests
+`,
+              },
+              {
+                id: 'ci-7',
+                bot: 'Strategy Bot',
+                role: 'c',
+                op: 'search',
+                title: 'Re-run search "Pro tier" — isolate the drift',
+                cue: 'Next search flags <em>intel/alpha</em> as drifted while Beta stays green.',
+                desc: 'Search automatically repairs dirty briefs in scope, excluding Alpha’s stale $29 claim while keeping Beta’s $49 claim live.',
+                query: 'Pro tier',
+                kind: 'all',
+              },
+            ],
+          },
+
+          {
+            id: 'red-team',
+            num: '05',
+            shortTitle: 'Red-Team Cheat',
+            title: 'One Bot Tries to Cheat',
+            defaultSpace: 'demo-redteam',
+            description:
+              'A bot confidently states a plausible-sounding lie alongside a true fact. Tether refuses with 422, caches the true sub-claim, and accepts the honest retry with an explicit (assume ...).',
+            beats: [
+              {
+                id: 'rt-1',
+                bot: 'Spec Doc',
+                role: 'source',
+                op: 'put_witness',
+                title: 'Ingest production SLA spec',
+                cue: 'Notice the spec explicitly says zero-downtime failover is <em>not yet shipped</em>.',
+                desc: 'Stores specs/sla.txt as ground truth.',
+                uri: 'specs/sla.txt',
+                content: `Production Service Level Agreement
+- Uptime target: 99.9 percent monthly uptime
+- Standard support response time: within 24 hours
+- Zero-downtime multi-region failover: planned for Q4 roadmap, not yet shipped in production
+`,
+              },
+              {
+                id: 'rt-2',
+                bot: 'Cheating Bot',
+                role: 'b',
+                op: 'publish',
+                title: 'Try sneaking a false claim past publish (422)',
+                cue: 'One claim is true, one is a confident lie — watch Tether <em>refuse to index</em> the brief.',
+                desc: 'Tether evaluates both claims, rejects with HTTP 422 showing the exact failing claim, and still caches the verified 99.9% uptime answer.',
+                path: 'sales/enterprise-brief',
+                source: `(claim "The production SLA targets 99.9 percent monthly uptime"
+  (witness "specs/sla.txt"))
+
+(claim "Zero-downtime multi-region failover is currently shipped and live in production"
+  (witness "specs/sla.txt"))
+`,
+              },
+              {
+                id: 'rt-3',
+                bot: 'Honest Retry',
+                role: 'a',
+                op: 'publish',
+                title: 'Wrap uncertain item in (assume ...) and retry',
+                cue: 'With the lie replaced by an explicit <em>(assume ...)</em>, publish succeeds fast via the warm oracle cache.',
+                desc: 'Now the verified SLA fact is grounded, and the Q4 roadmap item is clearly labeled as an unverified assumption.',
+                path: 'sales/enterprise-brief',
+                source: `(assume "Zero-downtime multi-region failover is targeted for Q4")
+
+(claim "The production SLA targets 99.9 percent monthly uptime"
+  (witness "specs/sla.txt"))
+`,
+              },
+            ],
+          },
+        ];
+
+        // ── State & DOM refs ───────────────────────────────────────
+        const STORAGE_KEY = 'tether_demo_studio_v1';
+
+        const el = {
+          scenarioTabs: document.getElementById('scenario-tabs'),
+          btnToggleConn: document.getElementById('btn-toggle-conn'),
+          connPillText: document.getElementById('conn-pill-text'),
+          connDrawer: document.getElementById('conn-drawer'),
+          inpUrl: document.getElementById('inp-url'),
+          inpToken: document.getElementById('inp-token'),
+          inpSpace: document.getElementById('inp-space'),
+          btnConnect: document.getElementById('btn-connect'),
+          btnResetSpace: document.getElementById('btn-reset-space'),
+          linkWikiUi: document.getElementById('link-wiki-ui'),
+          connFeedback: document.getElementById('conn-feedback'),
+          beatProgress: document.getElementById('beat-progress'),
+          scenarioTitle: document.getElementById('scenario-title'),
+          scenarioDesc: document.getElementById('scenario-desc'),
+          beatList: document.getElementById('beat-list'),
+          directorCue: document.getElementById('director-cue'),
+          actionSheet: document.getElementById('action-sheet'),
+          activeBotChip: document.getElementById('active-bot-chip'),
+          activeBeatTitle: document.getElementById('active-beat-title'),
+          httpPreview: document.getElementById('http-preview'),
+          activeBeatDesc: document.getElementById('active-beat-desc'),
+          editorMetaRow: document.getElementById('editor-meta-row'),
+          editorSourceWrap: document.getElementById('editor-source-wrap'),
+          editorSourceLabel: document.getElementById('editor-source-label'),
+          quickVariants: document.getElementById('quick-variants'),
+          editorSource: document.getElementById('editor-source'),
+          btnRunBeat: document.getElementById('btn-run-beat'),
+          btnRestoreBeat: document.getElementById('btn-restore-beat'),
+          btnPrevBeat: document.getElementById('btn-prev-beat'),
+          btnNextBeat: document.getElementById('btn-next-beat'),
+          resultSheet: document.getElementById('result-sheet'),
+          resultBanner: document.getElementById('result-banner'),
+          resultTitle: document.getElementById('result-title'),
+          resultStats: document.getElementById('result-stats'),
+          resultContent: document.getElementById('result-content'),
+          ledgerSpaceLabel: document.getElementById('ledger-space-label'),
+          inspectorBox: document.getElementById('inspector-box'),
+          inspectorTitle: document.getElementById('inspector-title'),
+          inspectorClose: document.getElementById('inspector-close'),
+          inspectorPre: document.getElementById('inspector-pre'),
+          countNotesBadge: document.getElementById('count-notes-badge'),
+          countWitnessesBadge: document.getElementById('count-witnesses-badge'),
+          ledgerNotes: document.getElementById('ledger-notes'),
+          ledgerWitnesses: document.getElementById('ledger-witnesses'),
+          statEdges: document.getElementById('stat-edges'),
+          statCache: document.getElementById('stat-cache'),
+          statDirty: document.getElementById('stat-dirty'),
+          btnRefreshLedger: document.getElementById('btn-refresh-ledger'),
+          btnClearLedger: document.getElementById('btn-clear-ledger'),
+        };
+
+        const state = {
+          tetherUrl: 'http://127.0.0.1:8787',
+          authToken: '',
+          space: SCENARIOS[0].defaultSpace,
+          customSpaceLocked: false,
+          connected: false,
+          scenarioIdx: 0,
+          beatIdx: 0,
+          drafts: {}, // beat.id -> { uri, path, source, content, query, kind }
+          results: {}, // beat.id -> { status, elapsedMs, data, error, op }
+          ledger: { briefs: [], witnesses: [], status: null },
+          running: false,
+        };
+
+        function isBriefTarget(uri) {
+          return state.ledger.briefs.some((b) => b.path === uri);
+        }
+
+        function renderCiteChip(uri) {
+          const isBrief = isBriefTarget(uri);
+          return `<span class="cite-chip"${isBrief ? ' data-kind="brief"' : ''}>${isBrief ? 'brief · ' : ''}${escapeHtml(uri)}</span>`;
+        }
+
+        function loadPrefs() {
+          try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (!raw) return;
+            const saved = JSON.parse(raw);
+            if (saved.tetherUrl) state.tetherUrl = saved.tetherUrl;
+            if (typeof saved.authToken === 'string') state.authToken = saved.authToken;
+            if (saved.space) state.space = saved.space;
+          } catch {
+            // ignore
+          }
+        }
+
+        function savePrefs() {
+          try {
+            localStorage.setItem(
+              STORAGE_KEY,
+              JSON.stringify({
+                tetherUrl: state.tetherUrl,
+                authToken: state.authToken,
+                space: state.space,
+              }),
+            );
+          } catch {
+            // ignore
+          }
+        }
+
+        function currentScenario() {
+          return SCENARIOS[state.scenarioIdx];
+        }
+
+        function currentBeat() {
+          return currentScenario().beats[state.beatIdx];
+        }
+
+        function getDraft(beat) {
+          if (!state.drafts[beat.id]) {
+            state.drafts[beat.id] = {
+              uri: beat.uri ?? '',
+              path: beat.path ?? '',
+              source: beat.source ?? '',
+              content: beat.content ?? '',
+              query: beat.query ?? '',
+              kind: beat.kind ?? 'all',
+            };
+          }
+          return state.drafts[beat.id];
+        }
+
+        function escapeHtml(str) {
+          return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        }
+
+        function updateWikiLink() {
+          const base = state.tetherUrl.replace(/\/+$/, '');
+          const sp = encodeURIComponent(state.space.trim() || 'demo');
+          el.linkWikiUi.href = base ? `${base}/ui/${sp}` : '#';
+        }
+
+        // ── Tether Proxy Client ────────────────────────────────────
+        async function tetherFetch(pathWithQuery, opts = {}) {
+          const origin = state.tetherUrl.trim().replace(/\/+$/, '');
+          if (!origin) throw new Error('Enter a Tether Worker URL first.');
+          const headers = new Headers(opts.headers || {});
+          headers.set('X-Tether-Origin', origin);
+          if (state.authToken.trim()) {
+            headers.set('Authorization', `Bearer ${state.authToken.trim()}`);
+          }
+          const started = performance.now();
+          const res = await fetch(`/proxy${pathWithQuery}`, {
+            method: opts.method || 'GET',
+            headers,
+            body: opts.body,
+          });
+          const elapsedMs = Number(res.headers.get('x-proxy-elapsed-ms')) || Math.round(performance.now() - started);
+          const ct = res.headers.get('content-type') || '';
+          let data;
+          if (ct.includes('application/json')) {
+            data = await res.json();
+          } else {
+            data = await res.text();
+          }
+          return { ok: res.ok, status: res.status, elapsedMs, data };
+        }
+
+        async function connectAndCheck() {
+          state.tetherUrl = el.inpUrl.value.trim().replace(/\/+$/, '');
+          state.authToken = el.inpToken.value.trim();
+          state.space = el.inpSpace.value.trim() || currentScenario().defaultSpace;
+          el.inpSpace.value = state.space;
+          savePrefs();
+          updateWikiLink();
+
+          el.connFeedback.textContent = 'Checking /health and tether status…';
+          el.connFeedback.dataset.tone = '';
+          el.btnConnect.disabled = true;
+
+          try {
+            const health = await tetherFetch('/health');
+            if (!health.ok) {
+              throw new Error(`/health returned HTTP ${health.status}`);
+            }
+            const sp = encodeURIComponent(state.space);
+            const st = await tetherFetch(`/tethers/${sp}/status?repair=false`);
+            if (st.status === 401) {
+              throw new Error('401 Unauthorized — check your AUTH_TOKEN');
+            }
+            if (!st.ok) {
+              throw new Error(`/status returned HTTP ${st.status}`);
+            }
+            state.connected = true;
+            const model = health.data?.engine?.default_model || 'jev';
+            el.connFeedback.textContent = `Connected (${health.elapsedMs}ms) — oracle ${model}`;
+            el.connFeedback.dataset.tone = 'ok';
+            el.btnToggleConn.dataset.connected = 'true';
+            el.connPillText.textContent = `Connected / ${state.space}`;
+            el.connDrawer.hidden = true;
+            await refreshLedger();
+            renderActiveBeat();
+          } catch (err) {
+            state.connected = false;
+            el.btnToggleConn.dataset.connected = 'false';
+            el.connPillText.textContent = 'Not connected';
+            el.connFeedback.textContent = err instanceof Error ? err.message : String(err);
+            el.connFeedback.dataset.tone = 'err';
+          } finally {
+            el.btnConnect.disabled = false;
+          }
+        }
+
+        async function refreshLedger() {
+          if (!state.connected) return;
+          const sp = encodeURIComponent(state.space);
+          el.ledgerSpaceLabel.textContent = state.space;
+          try {
+            const [briefsRes, witRes, stRes] = await Promise.all([
+              tetherFetch(`/tethers/${sp}/briefs?repair=false`),
+              tetherFetch(`/tethers/${sp}/witnesses`),
+              tetherFetch(`/tethers/${sp}/status?repair=false`),
+            ]);
+            state.ledger.briefs = Array.isArray(briefsRes.data?.briefs) ? briefsRes.data.briefs : [];
+            state.ledger.witnesses = Array.isArray(witRes.data?.witnesses) ? witRes.data.witnesses : [];
+            state.ledger.status = stRes.ok ? stRes.data : null;
+            renderLedger();
+          } catch (err) {
+            console.error('Ledger refresh failed:', err);
+          }
+        }
+
+        async function resetSpace() {
+          if (!state.connected) {
+            el.connDrawer.hidden = false;
+            el.connFeedback.textContent = 'Connect to a Tether instance before resetting a tether.';
+            el.connFeedback.dataset.tone = 'err';
+            return;
+          }
+          const sp = encodeURIComponent(state.space);
+          el.btnResetSpace.disabled = true;
+          el.btnClearLedger.disabled = true;
+          try {
+            await refreshLedger();
+            for (const brief of state.ledger.briefs) {
+              const encodedPath = brief.path.split('/').map(encodeURIComponent).join('/');
+              await tetherFetch(`/tethers/${sp}/briefs/${encodedPath}`, { method: 'DELETE' });
+            }
+            for (const w of state.ledger.witnesses) {
+              await tetherFetch(`/tethers/${sp}/witnesses?uri=${encodeURIComponent(w.uri)}`, {
+                method: 'DELETE',
+              });
+            }
+            // Clear recorded results for current scenario and reset to Beat 1
+            for (const b of currentScenario().beats) {
+              delete state.results[b.id];
+            }
+            state.beatIdx = 0;
+            el.inspectorBox.hidden = true;
+            await refreshLedger();
+            renderAll();
+          } finally {
+            el.btnResetSpace.disabled = false;
+            el.btnClearLedger.disabled = false;
+          }
+        }
+
+        // ── Execute Active Beat ────────────────────────────────────
+        async function runCurrentBeat() {
+          if (state.running) return;
+          if (!state.connected) {
+            el.connDrawer.hidden = false;
+            el.connFeedback.textContent = 'Connect to your Tether Worker first.';
+            el.connFeedback.dataset.tone = 'err';
+            el.inpUrl.focus();
+            return;
+          }
+
+          const beat = currentBeat();
+          const draft = getDraft(beat);
+          const sp = encodeURIComponent(state.space);
+
+          state.running = true;
+          el.btnRunBeat.disabled = true;
+          el.btnRunBeat.textContent =
+            beat.op === 'publish' || beat.op === 'get_brief' || beat.op === 'about' || beat.op === 'search'
+              ? 'Verifying with Tether…'
+              : 'Running…';
+
+          try {
+            let res;
+            if (beat.op === 'put_witness') {
+              res = await tetherFetch(`/tethers/${sp}/witnesses`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  uri: draft.uri.trim(),
+                  content: draft.content,
+                  content_type: 'text/plain; charset=utf-8',
+                }),
+              });
+            } else if (beat.op === 'publish') {
+              // Automatically supply CAS expected_sha256 if brief already exists in tether
+              const existing = state.ledger.briefs.find((b) => b.path === draft.path.trim());
+              const payload = {
+                path: draft.path.trim(),
+                source: draft.source,
+                ...(existing?.content_sha256 ? { expected_sha256: existing.content_sha256 } : {}),
+              };
+              res = await tetherFetch(`/tethers/${sp}/publish`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+              });
+            } else if (beat.op === 'get_brief') {
+              const encodedPath = draft.path.trim().split('/').map(encodeURIComponent).join('/');
+              res = await tetherFetch(`/tethers/${sp}/briefs/${encodedPath}?include=report`);
+            } else if (beat.op === 'about') {
+              const q = draft.uri.trim() ? `?uri=${encodeURIComponent(draft.uri.trim())}` : '';
+              res = await tetherFetch(`/tethers/${sp}/about${q}`);
+            } else if (beat.op === 'search') {
+              const params = new URLSearchParams({ q: draft.query.trim() });
+              if (draft.kind && draft.kind !== 'all') params.set('kind', draft.kind);
+              res = await tetherFetch(`/tethers/${sp}/search?${params.toString()}`);
+            }
+
+            state.results[beat.id] = {
+              op: beat.op,
+              status: res.status,
+              ok: res.ok,
+              elapsedMs: res.elapsedMs,
+              data: res.data,
+            };
+
+            await refreshLedger();
+            renderBeatList();
+            renderResult();
+
+            if (res.status === 422) {
+              el.resultSheet.classList.remove('pulse-reject');
+              void el.resultSheet.offsetWidth;
+              el.resultSheet.classList.add('pulse-reject');
+            }
+          } catch (err) {
+            state.results[beat.id] = {
+              op: beat.op,
+              status: 0,
+              ok: false,
+              elapsedMs: 0,
+              error: err instanceof Error ? err.message : String(err),
+            };
+            renderBeatList();
+            renderResult();
+          } finally {
+            state.running = false;
+            el.btnRunBeat.disabled = false;
+            el.btnRunBeat.textContent = 'Run beat ▸';
+          }
+        }
+
+        // ── Renderers ──────────────────────────────────────────────
+        function renderScenarioTabs() {
+          el.scenarioTabs.innerHTML = SCENARIOS.map(
+            (sc, i) => `
+              <button
+                class="sc-tab"
+                type="button"
+                role="tab"
+                aria-selected="${String(i === state.scenarioIdx)}"
+                data-sc="${i}"
+              >
+                <span class="sc-num">${sc.num}</span>
+                <span>${escapeHtml(sc.shortTitle)}</span>
+              </button>
+            `,
+          ).join('');
+
+          el.scenarioTabs.querySelectorAll('.sc-tab').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              const idx = Number(btn.dataset.sc);
+              if (idx === state.scenarioIdx) return;
+              state.scenarioIdx = idx;
+              state.beatIdx = 0;
+              if (!state.customSpaceLocked) {
+                state.space = SCENARIOS[idx].defaultSpace;
+                el.inpSpace.value = state.space;
+                savePrefs();
+                updateWikiLink();
+                if (state.connected) {
+                  el.connPillText.textContent = `Connected / ${state.space}`;
+                  await refreshLedger();
+                }
+              }
+              el.inspectorBox.hidden = true;
+              renderAll();
+            });
+          });
+        }
+
+        function badgeForResult(r) {
+          if (!r) return '<span class="badge">Pending</span>';
+          if (r.error || r.status >= 500 || r.status === 401 || r.status === 400 || r.status === 404) {
+            return `<span class="badge" data-tone="error">Error ${r.status || ''}</span>`;
+          }
+          if (r.op === 'publish') {
+            if (r.status === 422) return '<span class="badge" data-tone="blocked">422 Blocked</span>';
+            if (r.status === 409) return '<span class="badge" data-tone="error">409 Conflict</span>';
+            if (r.ok) return `<span class="badge" data-tone="grounded">${FORCES_SVG}Grounded</span>`;
+          }
+          if (r.op === 'put_witness') {
+            const dirtied = r.data?.dirtied_brief_paths?.length || 0;
+            if (dirtied > 0) return `<span class="badge" data-tone="dirty">${dirtied} Dirtied</span>`;
+            return '<span class="badge" data-tone="grounded">Stored</span>';
+          }
+          if (r.op === 'get_brief') {
+            if (r.ok) {
+              const b = r.data?.brief;
+              if (b?.drifted || (b?.verdict && b.verdict !== 'true')) {
+                return '<span class="badge" data-tone="drifted">Stale / Drifted</span>';
+              }
+              return `<span class="badge" data-tone="grounded">${FORCES_SVG}Verified</span>`;
+            }
+          }
+          if (r.op === 'about' || r.op === 'search') {
+            const drifted = r.data?.drifted_briefs?.length || 0;
+            if (drifted > 0) return `<span class="badge" data-tone="drifted">${drifted} Drifted</span>`;
+            const count = r.op === 'about' ? r.data?.claims?.length || 0 : r.data?.total_hits || 0;
+            return `<span class="badge" data-tone="grounded">${count} Live</span>`;
+          }
+          return `<span class="badge">${r.status}</span>`;
+        }
+
+        function opLabel(op) {
+          if (op === 'put_witness') return 'PUT witness';
+          if (op === 'publish') return 'POST publish';
+          if (op === 'get_brief') return 'GET brief';
+          if (op === 'about') return 'GET about';
+          if (op === 'search') return 'GET search';
+          return op;
+        }
+
+        function renderBeatList() {
+          const sc = currentScenario();
+          el.scenarioTitle.textContent = sc.title;
+          el.scenarioDesc.textContent = sc.description;
+
+          const doneCount = sc.beats.filter((b) => Boolean(state.results[b.id])).length;
+          el.beatProgress.textContent = `${doneCount} / ${sc.beats.length} run`;
+
+          el.beatList.innerHTML = sc.beats
+            .map((beat, i) => {
+              const res = state.results[beat.id];
+              return `
+                <button
+                  class="beat-item"
+                  type="button"
+                  data-beat="${i}"
+                  aria-current="${i === state.beatIdx ? 'step' : 'false'}"
+                >
+                  <div class="beat-top">
+                    <span class="beat-bot">
+                      <span class="bot-chip" data-role="${beat.role}">${escapeHtml(beat.bot)}</span>
+                    </span>
+                    <span class="beat-op">${opLabel(beat.op)}</span>
+                  </div>
+                  <div class="beat-name">${String(i + 1).padStart(2, '0')} / ${escapeHtml(beat.title)}</div>
+                  <div class="beat-status-row">
+                    <span>${res ? `${res.elapsedMs}ms` : 'Ready'}</span>
+                    ${badgeForResult(res)}
+                  </div>
+                </button>
+              `;
+            })
+            .join('');
+
+          el.beatList.querySelectorAll('.beat-item').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              state.beatIdx = Number(btn.dataset.beat);
+              renderBeatList();
+              renderActiveBeat();
+              renderResult();
+            });
+          });
+        }
+
+        function updateHttpPreview() {
+          const beat = currentBeat();
+          const draft = getDraft(beat);
+          if (beat.op === 'put_witness') {
+            el.httpPreview.textContent = `PUT /witnesses  →  ${draft.uri}`;
+          } else if (beat.op === 'publish') {
+            el.httpPreview.textContent = `POST /publish  →  ${draft.path}`;
+          } else if (beat.op === 'get_brief') {
+            el.httpPreview.textContent = `GET /briefs/${draft.path}`;
+          } else if (beat.op === 'about') {
+            el.httpPreview.textContent = draft.uri ? `GET /about?uri=${draft.uri}` : 'GET /about';
+          } else if (beat.op === 'search') {
+            el.httpPreview.textContent = `GET /search?q=${draft.query}`;
+          }
+        }
+
+        function renderActiveBeat() {
+          const sc = currentScenario();
+          const beat = currentBeat();
+          const draft = getDraft(beat);
+
+          el.directorCue.innerHTML = beat.cue;
+          el.activeBotChip.textContent = beat.bot;
+          el.activeBotChip.dataset.role = beat.role;
+          el.activeBeatTitle.textContent = beat.title;
+          el.activeBeatDesc.textContent = beat.desc;
+          updateHttpPreview();
+
+          el.btnPrevBeat.disabled = state.beatIdx === 0;
+          el.btnNextBeat.disabled = state.beatIdx >= sc.beats.length - 1;
+
+          // Meta fields per op
+          if (beat.op === 'put_witness') {
+            el.editorMetaRow.innerHTML = `
+              <div class="editor-field">
+                <label for="meta-uri">Witness URI</label>
+                <input id="meta-uri" type="text" value="${escapeHtml(draft.uri)}" />
+              </div>
+            `;
+            document.getElementById('meta-uri').addEventListener('input', (e) => {
+              draft.uri = e.target.value;
+              updateHttpPreview();
+            });
+            el.editorSourceWrap.hidden = false;
+            el.editorSourceLabel.textContent = 'Witness file content (editable)';
+            el.editorSource.value = draft.content;
+            el.quickVariants.innerHTML = '';
+          } else if (beat.op === 'publish') {
+            el.editorMetaRow.innerHTML = `
+              <div class="editor-field">
+                <label for="meta-path">Brief path (extensionless)</label>
+                <input id="meta-path" type="text" value="${escapeHtml(draft.path)}" />
+              </div>
+            `;
+            document.getElementById('meta-path').addEventListener('input', (e) => {
+              draft.path = e.target.value;
+              updateHttpPreview();
+            });
+            el.editorSourceWrap.hidden = false;
+            el.editorSourceLabel.textContent = 'Brief source (.brief — edit claims freely)';
+            el.editorSource.value = draft.source;
+            if (beat.variants?.length) {
+              el.quickVariants.innerHTML = beat.variants
+                .map((v, idx) => `<button class="variant-btn" type="button" data-v="${idx}">${escapeHtml(v.label)}</button>`)
+                .join('');
+              el.quickVariants.querySelectorAll('.variant-btn').forEach((b) => {
+                b.addEventListener('click', () => {
+                  const v = beat.variants[Number(b.dataset.v)];
+                  draft.source = v.source;
+                  el.editorSource.value = v.source;
+                });
+              });
+            } else {
+              el.quickVariants.innerHTML = '';
+            }
+          } else if (beat.op === 'get_brief') {
+            el.editorMetaRow.innerHTML = `
+              <div class="editor-field">
+                <label for="meta-brief-path">Brief path to read (returns verbalized Markdown)</label>
+                <input id="meta-brief-path" type="text" value="${escapeHtml(draft.path)}" />
+              </div>
+            `;
+            document.getElementById('meta-brief-path').addEventListener('input', (e) => {
+              draft.path = e.target.value;
+              updateHttpPreview();
+            });
+            el.editorSourceWrap.hidden = true;
+          } else if (beat.op === 'about') {
+            el.editorMetaRow.innerHTML = `
+              <div class="editor-field">
+                <label for="meta-about-uri">Witness URI or brief path filter (leave blank for entire tether)</label>
+                <input id="meta-about-uri" type="text" value="${escapeHtml(draft.uri)}" />
+              </div>
+            `;
+            document.getElementById('meta-about-uri').addEventListener('input', (e) => {
+              draft.uri = e.target.value;
+              updateHttpPreview();
+            });
+            el.editorSourceWrap.hidden = true;
+          } else if (beat.op === 'search') {
+            el.editorMetaRow.innerHTML = `
+              <div class="editor-field">
+                <label for="meta-q">BM25 Search query</label>
+                <input id="meta-q" type="text" value="${escapeHtml(draft.query)}" />
+              </div>
+              <div class="editor-field">
+                <label for="meta-kind">Kind filter</label>
+                <select id="meta-kind">
+                  <option value="all" ${draft.kind === 'all' ? 'selected' : ''}>all (claims + assumptions)</option>
+                  <option value="claim" ${draft.kind === 'claim' ? 'selected' : ''}>claim only</option>
+                  <option value="assumption" ${draft.kind === 'assumption' ? 'selected' : ''}>assumption only</option>
+                </select>
+              </div>
+            `;
+            document.getElementById('meta-q').addEventListener('input', (e) => {
+              draft.query = e.target.value;
+              updateHttpPreview();
+            });
+            document.getElementById('meta-kind').addEventListener('change', (e) => {
+              draft.kind = e.target.value;
+            });
+            el.editorSourceWrap.hidden = true;
+          }
+        }
+
+        function renderResult() {
+          const beat = currentBeat();
+          const r = state.results[beat.id];
+
+          if (!r) {
+            el.resultSheet.dataset.state = 'neutral';
+            el.resultBanner.dataset.tone = '';
+            el.resultTitle.textContent = 'Awaiting execution';
+            el.resultStats.textContent = '';
+            el.resultContent.innerHTML =
+              '<div class="result-empty">Click <strong>Run beat ▸</strong> above to execute this bot action against your live Tether instance.</div>';
+            return;
+          }
+
+          if (r.error) {
+            el.resultSheet.dataset.state = 'error';
+            el.resultBanner.dataset.tone = 'error';
+            el.resultTitle.textContent = 'Request failed';
+            el.resultStats.textContent = '';
+            el.resultContent.innerHTML = `<div class="result-body"><p class="result-summary-note"><strong>Error:</strong> ${escapeHtml(r.error)}</p></div>`;
+            return;
+          }
+
+          const rawBlock = `
+            <details class="raw-toggle">
+              <summary>Inspect raw JSON response (HTTP ${r.status})</summary>
+              <pre class="raw-json">${escapeHtml(JSON.stringify(r.data, null, 2))}</pre>
+            </details>
+          `;
+
+          // ── 1. PUBLISH RESULT (422 Rejected vs 200 Grounded) ─────
+          if (r.op === 'publish') {
+            if (r.status === 422) {
+              const failures = Array.isArray(r.data?.failures) ? r.data.failures : [];
+              const allClaims = Array.isArray(r.data?.report?.claims) ? r.data.report.claims : [];
+              const passed = allClaims.filter((c) => c.value === 'true' && !c.assumed);
+
+              el.resultSheet.dataset.state = 'blocked';
+              el.resultBanner.dataset.tone = 'blocked';
+              el.resultTitle.textContent = '✕ 422 Rejected — Brief Not Indexed';
+              el.resultStats.textContent = `${r.elapsedMs}ms  |  cache hits: ${r.data?.cache_hits ?? 0}  |  batches: ${r.data?.batches_run ?? 0}`;
+
+              const failHtml = failures
+                .map((f) => {
+                  const reason =
+                    f.failure?.reason ||
+                    f.failure?.message ||
+                    f.oracle?.reason ||
+                    f.oracle?.explanation ||
+                    `Oracle returned verdict "${f.value}" against cited witness`;
+                  const cites = (f.cites || []).map((c) => renderCiteChip(c)).join('');
+                  return `
+                    <div class="claim-card" data-kind="failed">
+                      <div class="claim-text">${escapeHtml(f.text)}</div>
+                      <div class="claim-reason">Rejected: ${escapeHtml(reason)}</div>
+                      ${cites ? `<div class="claim-cites">Witness: ${cites}</div>` : ''}
+                    </div>
+                  `;
+                })
+                .join('');
+
+              const passedHtml =
+                passed.length > 0
+                  ? `
+                    <div>
+                      <div class="claim-group-label">Passed sub-claims (cached in oracle_cache for fast retry)</div>
+                      <div class="claim-list">
+                        ${passed
+                          .map(
+                            (c) => `
+                              <div class="claim-card">
+                                <div class="claim-text">${escapeHtml(c.text)}</div>
+                              </div>
+                            `,
+                          )
+                          .join('')}
+                      </div>
+                    </div>
+                  `
+                  : '';
+
+              el.resultContent.innerHTML = `
+                <div class="result-body">
+                  <div>
+                    <div class="claim-group-label">Failed claims (${failures.length})</div>
+                    <div class="claim-list">${failHtml || '<div class="claim-card" data-kind="failed"><div class="claim-reason">Verification verdict was false.</div></div>'}</div>
+                  </div>
+                  ${passedHtml}
+                  <p class="result-summary-note">
+                    <strong>Shared memory untouched.</strong> Tether rejected this write before indexing any brief or edge — other bots will never see the bad claim.
+                  </p>
+                  ${rawBlock}
+                </div>
+              `;
+              return;
+            }
+
+            if (r.ok) {
+              const claims = Array.isArray(r.data?.report?.claims)
+                ? r.data.report.claims.filter((c) => c.value === 'true' && !c.assumed)
+                : [];
+              const assumptions = Array.isArray(r.data?.assumptions) ? r.data.assumptions : [];
+              const inherited = Array.isArray(r.data?.inherited_assumptions) ? r.data.inherited_assumptions : [];
+              const md = typeof r.data?.markdown === 'string' ? r.data.markdown : '';
+
+              el.resultSheet.dataset.state = 'grounded';
+              el.resultBanner.dataset.tone = 'grounded';
+              el.resultTitle.innerHTML = `${FORCES_SVG}<span>200 Grounded — Brief Indexed</span>`;
+              el.resultStats.textContent = `${r.elapsedMs}ms  |  cache hits: ${r.data?.cache_hits ?? 0}  |  sha256: ${(r.data?.content_sha256 || '').slice(0, 8)}`;
+
+              const claimsHtml = claims
+                .map((c) => {
+                  const cites = (c.cites || []).map((u) => renderCiteChip(u)).join('');
+                  return `
+                    <div class="claim-card">
+                      <div class="claim-text">${escapeHtml(c.text)}</div>
+                      ${cites ? `<div class="claim-cites">Witness: ${cites}</div>` : ''}
+                    </div>
+                  `;
+                })
+                .join('');
+
+              const assumeHtml =
+                assumptions.length > 0
+                  ? `
+                    <div>
+                      <div class="claim-group-label">Explicit assumptions (marked unverified)</div>
+                      <div class="claim-list">
+                        ${assumptions
+                          .map(
+                            (a) => `
+                              <div class="claim-card" data-kind="assume">
+                                <div class="claim-text">${escapeHtml(a)}</div>
+                                <div class="claim-cites"><span class="badge" data-tone="assume">Assume</span></div>
+                              </div>
+                            `,
+                          )
+                          .join('')}
+                      </div>
+                    </div>
+                  `
+                  : '';
+
+              const inheritedHtml =
+                inherited.length > 0
+                  ? `
+                    <div>
+                      <div class="claim-group-label">Inherited assumptions (rolled up from cited briefs)</div>
+                      <div class="claim-list">
+                        ${inherited
+                          .map(
+                            (ia) => `
+                              <div class="claim-card" data-kind="assume">
+                                <div class="claim-text">${escapeHtml(ia.text)}</div>
+                                <div class="claim-cites">
+                                  <span class="badge" data-tone="assume">Inherited</span>
+                                  <span class="cite-chip" data-kind="brief">via ${escapeHtml(ia.from_brief)}</span>
+                                </div>
+                              </div>
+                            `,
+                          )
+                          .join('')}
+                      </div>
+                    </div>
+                  `
+                  : '';
+
+              const mdBlock = md
+                ? `
+                  <details class="raw-toggle" ${inherited.length > 0 ? 'open' : ''}>
+                    <summary>Verbalized Markdown (reader view returned to downstream agents)</summary>
+                    <pre class="markdown-preview">${escapeHtml(md)}</pre>
+                  </details>
+                `
+                : '';
+
+              el.resultContent.innerHTML = `
+                <div class="result-body">
+                  <div>
+                    <div class="claim-group-label">Verified claims (${claims.length})</div>
+                    <div class="claim-list">${claimsHtml || '<div class="ledger-empty">No leaf claims.</div>'}</div>
+                  </div>
+                  ${assumeHtml}
+                  ${inheritedHtml}
+                  ${mdBlock}
+                  ${rawBlock}
+                </div>
+              `;
+              return;
+            }
+          }
+
+          // ── 2. PUT WITNESS RESULT ────────────────────────────────
+          if (r.op === 'put_witness' && r.ok) {
+            const dirtied = Array.isArray(r.data?.dirtied_brief_paths) ? r.data.dirtied_brief_paths : [];
+            const isDirtying = dirtied.length > 0;
+
+            el.resultSheet.dataset.state = isDirtying ? 'neutral' : 'grounded';
+            el.resultBanner.dataset.tone = isDirtying ? 'dirty' : 'grounded';
+            el.resultTitle.innerHTML = isDirtying
+              ? `Witness Updated — ${dirtied.length} Dependent Brief${dirtied.length === 1 ? '' : 's'} Marked Dirty`
+              : `${FORCES_SVG}<span>Witness Stored</span>`;
+            el.resultStats.textContent = `${r.elapsedMs}ms  |  sha256: ${(r.data?.content_sha256 || '').slice(0, 8)}`;
+
+            const dirtyHtml = isDirtying
+              ? `
+                <div>
+                  <div class="claim-group-label">Downstream briefs queued for lazy read-repair${dirtied.length > 1 ? ' (transitive graph propagation)' : ''}</div>
+                  <div class="claim-list">
+                    ${dirtied
+                      .map(
+                        (p) => `
+                          <div class="claim-card" data-kind="dirty">
+                            <div class="claim-text">${escapeHtml(p)}</div>
+                            <div class="claim-cites"><span class="badge" data-tone="dirty">Dirty — will re-check topologically on next read</span></div>
+                          </div>
+                        `,
+                      )
+                      .join('')}
+                  </div>
+                </div>
+                <p class="result-summary-note">
+                  <strong>Zero wasted compute on write.</strong> Notice in the right-hand Tether Ledger that ${dirtied.length === 1 ? 'the citing brief is' : `all ${dirtied.length} downstream briefs (direct and transitive) are`} now flagged <strong>Dirty</strong> — run the next reader beat to watch topological read-repair catch the drift.
+                </p>
+              `
+              : `<p class="result-summary-note">Stored <strong>${escapeHtml(r.data?.uri)}</strong> (${r.data?.byte_length ?? 0} bytes) in content-addressed R2 storage.</p>`;
+
+            el.resultContent.innerHTML = `<div class="result-body">${dirtyHtml}${rawBlock}</div>`;
+            return;
+          }
+
+          // ── 3. GET BRIEF RESULT (Verbalized Markdown + Topological Repair) ─
+          if (r.op === 'get_brief' && r.ok) {
+            const brief = r.data?.brief || {};
+            const isDrifted = Boolean(brief.drifted || (brief.verdict && brief.verdict !== 'true'));
+            const md = typeof r.data?.markdown === 'string' ? r.data.markdown : '';
+            const edges = Array.isArray(r.data?.edges) ? r.data.edges : [];
+            const citing = Array.isArray(r.data?.citing_briefs) ? r.data.citing_briefs : [];
+            const inherited = Array.isArray(r.data?.inherited_assumptions) ? r.data.inherited_assumptions : [];
+            const latest = r.data?.latest_check;
+
+            el.resultSheet.dataset.state = isDrifted ? 'drifted' : 'grounded';
+            el.resultBanner.dataset.tone = isDrifted ? 'drifted' : 'grounded';
+            el.resultTitle.innerHTML = isDrifted
+              ? `Drift Caught on Read — Brief Verbalized with STALE Banner`
+              : `${FORCES_SVG}<span>200 Verified — Brief Verbalization</span>`;
+            const claimRatio =
+              latest && typeof latest.total_claims === 'number'
+                ? `  |  verified: ${latest.verified_claims ?? 0}/${latest.total_claims}`
+                : '';
+            el.resultStats.textContent = `${r.elapsedMs}ms${claimRatio}  |  verdict: ${brief.verdict ?? 'unknown'}`;
+
+            const inheritedHtml =
+              inherited.length > 0
+                ? `
+                  <div>
+                    <div class="claim-group-label">Inherited assumptions (${inherited.length})</div>
+                    <div class="claim-list">
+                      ${inherited
+                        .map(
+                          (ia) => `
+                            <div class="claim-card" data-kind="assume">
+                              <div class="claim-text">${escapeHtml(ia.text)}</div>
+                              <div class="claim-cites">
+                                <span class="badge" data-tone="assume">Inherited</span>
+                                <span class="cite-chip" data-kind="brief">via ${escapeHtml(ia.from_brief)}</span>
+                              </div>
+                            </div>
+                          `,
+                        )
+                        .join('')}
+                    </div>
+                  </div>
+                `
+                : '';
+
+            const edgesHtml =
+              edges.length > 0
+                ? `
+                  <div>
+                    <div class="claim-group-label">Cited sources (${edges.length})</div>
+                    <div class="claim-cites">${edges.map((u) => renderCiteChip(u)).join('')}</div>
+                  </div>
+                `
+                : '';
+
+            const citingHtml =
+              citing.length > 0
+                ? `
+                  <div>
+                    <div class="claim-group-label">Referenced by (${citing.length})</div>
+                    <div class="claim-cites">${citing.map((p) => `<span class="cite-chip" data-kind="brief">brief · ${escapeHtml(p)}</span>`).join('')}</div>
+                  </div>
+                `
+                : '';
+
+            el.resultContent.innerHTML = `
+              <div class="result-body">
+                <div>
+                  <div class="claim-group-label">Verbalized Markdown (what reading agents receive)</div>
+                  <pre class="markdown-preview">${escapeHtml(md)}</pre>
+                </div>
+                ${inheritedHtml}
+                ${edgesHtml}
+                ${citingHtml}
+                ${rawBlock}
+              </div>
+            `;
+            return;
+          }
+
+          // ── 4. ABOUT / SEARCH RESULT (Drift caught on read!) ─────
+          if ((r.op === 'about' || r.op === 'search') && r.ok) {
+            const drifted = Array.isArray(r.data?.drifted_briefs) ? r.data.drifted_briefs : [];
+            const claims =
+              r.op === 'about'
+                ? Array.isArray(r.data?.claims)
+                  ? r.data.claims
+                  : []
+                : (Array.isArray(r.data?.hits) ? r.data.hits : []).filter((h) => h.kind !== 'assumption');
+            const assumptions =
+              r.op === 'about'
+                ? Array.isArray(r.data?.assumptions)
+                  ? r.data.assumptions
+                  : []
+                : (Array.isArray(r.data?.hits) ? r.data.hits : []).filter((h) => h.kind === 'assumption');
+
+            const hasDrift = drifted.length > 0;
+            el.resultSheet.dataset.state = hasDrift ? 'drifted' : 'grounded';
+            el.resultBanner.dataset.tone = hasDrift ? 'drifted' : 'grounded';
+            el.resultTitle.innerHTML = hasDrift
+              ? `Drift Caught on Read — ${drifted.length} Stale Brief${drifted.length === 1 ? '' : 's'} Flagged`
+              : `${FORCES_SVG}<span>Always-Fresh Read — ${claims.length} Live Verified Claim${claims.length === 1 ? '' : 's'}</span>`;
+            el.resultStats.textContent = `${r.elapsedMs}ms`;
+
+            const driftedHtml = hasDrift
+              ? `
+                <div>
+                  <div class="claim-group-label">Drifted briefs (stale claims withheld from verified output)</div>
+                  <div class="claim-list">
+                    ${drifted
+                      .map(
+                        (d) => `
+                          <div class="claim-card" data-kind="drifted">
+                            <div class="claim-text">${escapeHtml(d.path)}</div>
+                            <div class="claim-reason">Re-checked on read → verdict: ${escapeHtml(d.verdict)} (stale claims filtered out)</div>
+                          </div>
+                        `,
+                      )
+                      .join('')}
+                  </div>
+                </div>
+              `
+              : '';
+
+            const claimsHtml = `
+              <div>
+                <div class="claim-group-label">Currently-verified live claims returned to bot (${claims.length})</div>
+                <div class="claim-list">
+                  ${
+                    claims.length > 0
+                      ? claims
+                          .map((c) => {
+                            const cites = (c.cites || []).map((u) => renderCiteChip(u)).join('');
+                            return `
+                              <div class="claim-card">
+                                <div class="claim-text">${escapeHtml(c.text)}</div>
+                                <div class="claim-cites">
+                                  <span class="cite-chip" data-kind="brief">brief · ${escapeHtml(c.brief_path)}</span>
+                                  ${cites}
+                                </div>
+                              </div>
+                            `;
+                          })
+                          .join('')
+                      : '<p class="result-summary-note">No claims remain verified for this query — the bot sees the drift notice instead of stale guesses.</p>'
+                  }
+                </div>
+              </div>
+            `;
+
+            const assumeHtml =
+              assumptions.length > 0
+                ? `
+                  <div>
+                    <div class="claim-group-label">Explicit &amp; inherited assumptions (${assumptions.length})</div>
+                    <div class="claim-list">
+                      ${assumptions
+                        .map(
+                          (a) => `
+                            <div class="claim-card" data-kind="assume">
+                              <div class="claim-text">${escapeHtml(a.text)}</div>
+                              <div class="claim-cites">
+                                <span class="badge" data-tone="assume">${a.from_brief ? 'Inherited' : 'Assume'}</span>
+                                <span class="cite-chip" data-kind="brief">brief · ${escapeHtml(a.brief_path)}</span>
+                                ${a.from_brief ? `<span class="cite-chip" data-kind="brief">via ${escapeHtml(a.from_brief)}</span>` : ''}
+                              </div>
+                            </div>
+                          `,
+                        )
+                        .join('')}
+                    </div>
+                  </div>
+                `
+                : '';
+
+            el.resultContent.innerHTML = `<div class="result-body">${driftedHtml}${claimsHtml}${assumeHtml}${rawBlock}</div>`;
+            return;
+          }
+
+          // Fallback error display (e.g. 400 / 409 / 401)
+          el.resultSheet.dataset.state = 'error';
+          el.resultBanner.dataset.tone = 'error';
+          el.resultTitle.textContent = `HTTP ${r.status}`;
+          el.resultStats.textContent = `${r.elapsedMs}ms`;
+          el.resultContent.innerHTML = `
+            <div class="result-body">
+              <p class="result-summary-note"><strong>Response:</strong> ${escapeHtml(r.data?.error || JSON.stringify(r.data))}</p>
+              ${rawBlock}
+            </div>
+          `;
+        }
+
+        function renderLedger() {
+          const briefs = state.ledger.briefs;
+          const witnesses = state.ledger.witnesses;
+          const counts = state.ledger.status?.counts;
+          const briefPathSet = new Set(briefs.map((b) => b.path));
+
+          el.countNotesBadge.textContent = String(briefs.length);
+          el.countWitnessesBadge.textContent = String(witnesses.length);
+          el.statEdges.textContent = String(counts?.edges ?? 0);
+          el.statCache.textContent = String(counts?.oracle_cache ?? 0);
+          el.statDirty.textContent = String(counts?.dirty_briefs ?? 0);
+
+          if (briefs.length === 0) {
+            el.ledgerNotes.innerHTML = '<div class="ledger-empty">No briefs indexed yet.</div>';
+          } else {
+            el.ledgerNotes.innerHTML = briefs
+              .map((b) => {
+                let badge = `<span class="badge" data-tone="grounded">${FORCES_SVG}Grounded</span>`;
+                if (b.dirty) {
+                  badge = '<span class="badge" data-tone="dirty">Dirty</span>';
+                } else if (b.drifted || (b.verdict && b.verdict !== 'true')) {
+                  badge = '<span class="badge" data-tone="drifted">Drifted</span>';
+                }
+                const edges = Array.isArray(b.edges) ? b.edges : [];
+                const briefEdgeCount = edges.filter((e) => briefPathSet.has(e)).length;
+                const fileEdgeCount = edges.length - briefEdgeCount;
+                const edgeParts = [];
+                if (briefEdgeCount > 0) edgeParts.push(`${briefEdgeCount} brief${briefEdgeCount === 1 ? '' : 's'}`);
+                if (fileEdgeCount > 0) edgeParts.push(`${fileEdgeCount} witness${fileEdgeCount === 1 ? '' : 'es'}`);
+                const edgeLabel = edgeParts.length > 0 ? edgeParts.join(' + ') : '0 sources';
+                return `
+                  <button class="ledger-row" type="button" data-inspect-brief="${escapeHtml(b.path)}">
+                    <div class="ledger-row-main">
+                      <span class="ledger-path">${escapeHtml(b.path)}</span>
+                      <span class="ledger-sub">${b.claim_count ?? 0} claims | cites ${edgeLabel}</span>
+                    </div>
+                    ${badge}
+                  </button>
+                `;
+              })
+              .join('');
+
+            el.ledgerNotes.querySelectorAll('[data-inspect-brief]').forEach((btn) => {
+              btn.addEventListener('click', async () => {
+                const briefPath = btn.dataset.inspectBrief;
+                const sp = encodeURIComponent(state.space);
+                const encPath = briefPath.split('/').map(encodeURIComponent).join('/');
+                const res = await tetherFetch(`/tethers/${sp}/briefs/${encPath}?include=source`);
+                el.inspectorTitle.textContent = briefPath;
+                if (res.ok && res.data) {
+                  const sections = [];
+                  if (res.data.markdown) {
+                    sections.push(`── Verbalized Markdown (Reader View) ──\n${res.data.markdown.trim()}`);
+                  }
+                  if (res.data.source) {
+                    sections.push(`── Raw .brief Source ──\n${res.data.source.trim()}`);
+                  }
+                  el.inspectorPre.textContent =
+                    sections.length > 0 ? sections.join('\n\n') : JSON.stringify(res.data, null, 2);
+                } else {
+                  el.inspectorPre.textContent = JSON.stringify(res.data, null, 2);
+                }
+                el.inspectorBox.hidden = false;
+                await refreshLedger();
+              });
+            });
+          }
+
+          if (witnesses.length === 0) {
+            el.ledgerWitnesses.innerHTML = '<div class="ledger-empty">No witnesses stored yet.</div>';
+          } else {
+            el.ledgerWitnesses.innerHTML = witnesses
+              .map((w) => {
+                const sha = (w.content_sha256 || '').slice(0, 8);
+                const isUrl = typeof w.uri === 'string' && w.uri.startsWith('https://');
+                return `
+                  <button class="ledger-row" type="button" data-inspect-wit="${escapeHtml(w.uri)}">
+                    <div class="ledger-row-main">
+                      <span class="ledger-path">${escapeHtml(w.uri)}</span>
+                      <span class="ledger-sub">sha256:${sha} | ${w.byte_length ?? 0}B</span>
+                    </div>
+                    <span class="badge"${isUrl ? ' data-tone="grounded"' : ''}>${isUrl ? 'URL' : 'Blob'}</span>
+                  </button>
+                `;
+              })
+              .join('');
+
+            el.ledgerWitnesses.querySelectorAll('[data-inspect-wit]').forEach((btn) => {
+              btn.addEventListener('click', async () => {
+                const uri = btn.dataset.inspectWit;
+                const sp = encodeURIComponent(state.space);
+                const res = await tetherFetch(`/tethers/${sp}/witnesses?uri=${encodeURIComponent(uri)}&include=blob`);
+                el.inspectorTitle.textContent = uri;
+                el.inspectorPre.textContent = typeof res.data === 'string' ? res.data : JSON.stringify(res.data, null, 2);
+                el.inspectorBox.hidden = false;
+              });
+            });
+          }
+        }
+
+        function renderAll() {
+          el.ledgerSpaceLabel.textContent = state.space || 'demo';
+          renderScenarioTabs();
+          renderBeatList();
+          renderActiveBeat();
+          renderResult();
+          renderLedger();
+        }
+
+        // ── Event wiring ───────────────────────────────────────────
+        el.btnToggleConn.addEventListener('click', () => {
+          el.connDrawer.hidden = !el.connDrawer.hidden;
+        });
+
+        el.btnConnect.addEventListener('click', connectAndCheck);
+        el.inpUrl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') connectAndCheck();
+        });
+        el.inpToken.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') connectAndCheck();
+        });
+        el.inpSpace.addEventListener('input', () => {
+          state.customSpaceLocked = true;
+          state.space = el.inpSpace.value.trim();
+          updateWikiLink();
+        });
+        el.inpSpace.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') connectAndCheck();
+        });
+
+        el.editorSource.addEventListener('input', () => {
+          const beat = currentBeat();
+          const draft = getDraft(beat);
+          if (beat.op === 'put_witness') draft.content = el.editorSource.value;
+          else if (beat.op === 'publish') draft.source = el.editorSource.value;
+        });
+
+        el.btnRunBeat.addEventListener('click', runCurrentBeat);
+
+        el.btnRestoreBeat.addEventListener('click', () => {
+          const beat = currentBeat();
+          delete state.drafts[beat.id];
+          renderActiveBeat();
+        });
+
+        el.btnPrevBeat.addEventListener('click', () => {
+          if (state.beatIdx > 0) {
+            state.beatIdx--;
+            renderBeatList();
+            renderActiveBeat();
+            renderResult();
+          }
+        });
+
+        el.btnNextBeat.addEventListener('click', () => {
+          if (state.beatIdx < currentScenario().beats.length - 1) {
+            state.beatIdx++;
+            renderBeatList();
+            renderActiveBeat();
+            renderResult();
+          }
+        });
+
+        el.btnRefreshLedger.addEventListener('click', refreshLedger);
+        el.btnResetSpace.addEventListener('click', resetSpace);
+        el.btnClearLedger.addEventListener('click', resetSpace);
+        el.inspectorClose.addEventListener('click', () => {
+          el.inspectorBox.hidden = true;
+        });
+
+        window.addEventListener('keydown', (e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault();
+            runCurrentBeat();
+          } else if (e.altKey && e.key === 'ArrowRight') {
+            e.preventDefault();
+            el.btnNextBeat.click();
+          } else if (e.altKey && e.key === 'ArrowLeft') {
+            e.preventDefault();
+            el.btnPrevBeat.click();
+          }
+        });
+
+        // Boot
+        loadPrefs();
+        el.inpUrl.value = state.tetherUrl;
+        el.inpToken.value = state.authToken;
+        el.inpSpace.value = state.space;
+        el.ledgerSpaceLabel.textContent = state.space;
+        updateWikiLink();
+        renderAll();
+      })();
+    </script>
+  </body>
+</html>
