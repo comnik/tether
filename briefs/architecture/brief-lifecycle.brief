@@ -1,0 +1,152 @@
+(ns tether.architecture.brief_lifecycle)
+
+;; ── Core Identifiers ─────────────────────────────────────────────────────────
+
+(name GroundedDomainDO)
+(name BLOBS)
+(name WasmCheckSession)
+(name checkCas)
+(name dirtyTransitiveBriefsForTarget)
+(name dirtyDependentBriefs)
+(name ensureFresh)
+(name inflightRepairs)
+(name repairDirtyBatch)
+(name syncUrlWitness)
+(name ensureFreshUrlWitnesses)
+(name handleGitHubWebhook)
+
+;; ── 1. Brief States & Representation ─────────────────────────────────────────
+
+(detail
+  (claim "Each existing brief row in GroundedDomainDO SQLite is keyed by normalized path and tracks dirty (0 or 1), a monotonic dirty_gen counter, has_requires, content_sha256, and r2_key"
+    (witness "../../src/domain-do.ts"))
+  (claim "GET /briefs and GET /status classify a brief as dirty when dirty is 1, unchecked when dirty is 0 with no checks row, and otherwise by the latest checks row verdict (true, false, or unknown)"
+    (witness "../../src/domain-do.ts"))
+  (claim "GET /about extracts verified non-assumed statements with value true via extractReportStatements from each matching brief's latest check, while listing briefs whose latest verdict is not true under drifted_briefs"
+    (witness "../../src/domain-do.ts" "../../src/verbalize.ts"))
+  (claim "GET /briefs/:path returns deterministic Markdown verbalized by verbalizeBriefReader including a STALE banner when a report exists and verdict is false or unknown"
+    (witness "../../src/domain-do.ts" "../../src/verbalize.ts"))
+
+  (claim "A brief in GroundedDomainDO is either absent, dirty (pending lazy revalidation), clean and verified (verdict true), clean and drifted (verdict false or unknown), or clean and unchecked"
+    (and
+      "Each existing brief row in GroundedDomainDO SQLite is keyed by normalized path and tracks dirty (0 or 1), a monotonic dirty_gen counter, has_requires, content_sha256, and r2_key"
+      "GET /briefs and GET /status classify a brief as dirty when dirty is 1, unchecked when dirty is 0 with no checks row, and otherwise by the latest checks row verdict (true, false, or unknown)"
+      "GET /about extracts verified non-assumed statements with value true via extractReportStatements from each matching brief's latest check, while listing briefs whose latest verdict is not true under drifted_briefs")))
+
+;; ── 2. Creation & CAS-Protected Updates ──────────────────────────────────────
+
+(detail
+  (claim "checkCas rejects creating a brief with a non-empty expected_sha256 and rejects updating an existing brief when expected_sha256 is missing or does not equal the stored content_sha256, returning HTTP 409"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /briefs/publish runs checkCas before verification and again right before SQLite writes so competing updates cannot clobber each other"
+    (witness "../../src/domain-do.ts"))
+  (claim "When verification in POST /briefs/publish settles with verdict not equal to true, it persists resolved oracle_cache entries and returns HTTP 422 without modifying briefs, edges, or checks"
+    (witness "../../src/domain-do.ts"))
+  (claim "When verification in POST /briefs/publish succeeds with verdict true, it upserts briefs, replaces edges, appends a checks row with brief_sha256, and sets dirty to 0 unless cited witnesses, upstream cited briefs, or other namespaces changed while verification was in flight"
+    (witness "../../src/domain-do.ts"))
+  (claim "POST /briefs/commit (used by REST PUT /tethers/:tether/briefs) enforces checkCas, upserts briefs with dirty set to 1, increments dirty_gen on update, and replaces edges without running oracle verification"
+    (witness "../../src/domain-do.ts" "../../src/index.ts"))
+  (claim "src/mcp.ts exposes a publish tool that posts to /briefs/publish (forwarding expected_sha256 when provided) and exposes no tool that posts to /briefs/commit"
+    (witness "../../src/mcp.ts"))
+
+  (claim "POST /briefs/publish and POST /briefs/commit enforce CAS via checkCas: passing publish stores a clean verified brief (or dirty if inputs mutated mid-flight), failed publish returns HTTP 422 without modifying briefs, edges, or checks, and commit stores a dirty brief"
+    (and
+      "checkCas rejects creating a brief with a non-empty expected_sha256 and rejects updating an existing brief when expected_sha256 is missing or does not equal the stored content_sha256, returning HTTP 409"
+      "POST /briefs/publish runs checkCas before verification and again right before SQLite writes so competing updates cannot clobber each other"
+      "When verification in POST /briefs/publish settles with verdict not equal to true, it persists resolved oracle_cache entries and returns HTTP 422 without modifying briefs, edges, or checks"
+      "When verification in POST /briefs/publish succeeds with verdict true, it upserts briefs, replaces edges, appends a checks row with brief_sha256, and sets dirty to 0 unless cited witnesses, upstream cited briefs, or other namespaces changed while verification was in flight"
+      "POST /briefs/commit (used by REST PUT /tethers/:tether/briefs) enforces checkCas, upserts briefs with dirty set to 1, increments dirty_gen on update, and replaces edges without running oracle verification")))
+
+;; ── 3. Invalidation from External Witnesses ──────────────────────────────────
+
+(detail
+  (claim "POST /witnesses/commit compares the incoming content_sha256 with the prior witness row and calls dirtyTransitiveBriefsForTarget only when the witness is new or its content_sha256 changed"
+    (witness "../../src/domain-do.ts"))
+  (claim "dirtyTransitiveBriefsForTarget sets dirty to 1 and increments dirty_gen for every brief directly or transitively citing the target via edges"
+    (witness "../../src/domain-do.ts" "../../src/graph.ts"))
+  (claim "DELETE /witnesses removes the witness row and always calls dirtyTransitiveBriefsForTarget for the deleted uri"
+    (witness "../../src/domain-do.ts"))
+  (claim "handleGitHubWebhook fetches added or modified tracked witness files via syncUrlWitness and deletes removed witnesses, dirtying citing briefs lazily without triggering immediate revalidation"
+    (witness "../../src/github-webhook.ts"))
+  (claim "ensureFreshUrlWitnesses posts to /witnesses/claim-expired using URL_WITNESS_TTL_MS (5 minutes), calls syncUrlWitness for each claimed URI, and calls touchWitness with a 30-second URL_ERROR_BACKOFF_MS backoff on errors"
+    (witness "../../src/fetch-witness.ts"))
+  (claim "syncUrlWitness sends if-none-match and if-modified-since headers when validators exist, calls touchWitness on HTTP 304, and stores ok responses via putContentAddressedBlob before committing to POST /witnesses/commit"
+    (witness "../../src/fetch-witness.ts"))
+  (claim "POST /witnesses/claim-expired in GroundedDomainDO coordinates single-flight claiming through inflightUrlRefreshes for expired https witnesses"
+    (witness "../../src/domain-do.ts"))
+  (claim "src/index.ts calls ensureFreshUrlWitnesses on GET and POST /about, GET /search (unless repair=false), GET /briefs (unless repair=false), and GET /briefs/:path"
+    (witness "../../src/index.ts"))
+  (claim "src/mcp.ts calls ensureFreshUrlWitnesses on about, search, list_briefs, get_brief, and get_witness"
+    (witness "../../src/mcp.ts"))
+
+  (claim "External witness mutations invalidate briefs directly or transitively citing the changed or deleted witness URI via dirtyTransitiveBriefsForTarget, skipping invalidation on unchanged content hashes"
+    (and
+      "POST /witnesses/commit compares the incoming content_sha256 with the prior witness row and calls dirtyTransitiveBriefsForTarget only when the witness is new or its content_sha256 changed"
+      "dirtyTransitiveBriefsForTarget sets dirty to 1 and increments dirty_gen for every brief directly or transitively citing the target via edges"
+      "DELETE /witnesses removes the witness row and always calls dirtyTransitiveBriefsForTarget for the deleted uri"
+      "handleGitHubWebhook fetches added or modified tracked witness files via syncUrlWitness and deletes removed witnesses, dirtying citing briefs lazily without triggering immediate revalidation"
+      "ensureFreshUrlWitnesses posts to /witnesses/claim-expired using URL_WITNESS_TTL_MS (5 minutes), calls syncUrlWitness for each claimed URI, and calls touchWitness with a 30-second URL_ERROR_BACKOFF_MS backoff on errors"
+      "syncUrlWitness sends if-none-match and if-modified-since headers when validators exist, calls touchWitness on HTTP 304, and stores ok responses via putContentAddressedBlob before committing to POST /witnesses/commit"
+      "POST /witnesses/claim-expired in GroundedDomainDO coordinates single-flight claiming through inflightUrlRefreshes for expired https witnesses")))
+
+;; ── 4. Invalidation from Other Briefs in the Tether ──────────────────────────
+
+(detail
+  (claim "Both POST /briefs/commit and POST /briefs/publish set has_requires to 1 when the brief source contains :require and 0 otherwise"
+    (witness "../../src/domain-do.ts"))
+  (claim "When a brief is created or updated with a changed content_sha256, POST /briefs/publish and POST /briefs/commit call dirtyTransitiveBriefsForTarget for citing briefs and call dirtyDependentBriefs when the prior or new namespace is non-null"
+    (witness "../../src/domain-do.ts"))
+  (claim "DELETE /briefs/:path calls dirtyTransitiveBriefsForTarget for citing briefs and calls dirtyDependentBriefs when the deleted brief had a non-null namespace"
+    (witness "../../src/domain-do.ts"))
+  (claim "dirtyDependentBriefs sets dirty to 1 and increments dirty_gen for all other briefs in the tether where has_requires is 1"
+    (witness "../../src/domain-do.ts"))
+
+  (claim "Creating, updating with changed content_sha256, or deleting a brief transitively dirties downstream citing briefs via dirtyTransitiveBriefsForTarget, and also dirties :require dependents via dirtyDependentBriefs when a namespace is involved"
+    (and
+      "Both POST /briefs/commit and POST /briefs/publish set has_requires to 1 when the brief source contains :require and 0 otherwise"
+      "When a brief is created or updated with a changed content_sha256, POST /briefs/publish and POST /briefs/commit call dirtyTransitiveBriefsForTarget for citing briefs and call dirtyDependentBriefs when the prior or new namespace is non-null"
+      "DELETE /briefs/:path calls dirtyTransitiveBriefsForTarget for citing briefs and calls dirtyDependentBriefs when the deleted brief had a non-null namespace"
+      "dirtyDependentBriefs sets dirty to 1 and increments dirty_gen for all other briefs in the tether where has_requires is 1")))
+
+;; ── 5. Lazy Revalidation & Topological Single-Flight Coalescing ──────────────
+
+(detail
+  (claim "GET /about calls ensureFresh on matching briefs and GET /briefs/:path calls ensureFresh when the brief exists before returning"
+    (witness "../../src/domain-do.ts"))
+  (claim "GET /briefs and GET /status call ensureFresh on target or dirty briefs unless the query parameter repair=false is supplied"
+    (witness "../../src/domain-do.ts"))
+  (claim "GET /briefs/:path/checks returns stored check history without calling ensureFresh"
+    (witness "../../src/domain-do.ts"))
+  (claim "ensureFresh collects upstream cited briefs via collectUpstreamBriefs, selects dirty briefs whose upstream cited briefs are already clean via selectReadyDirtyBriefs, and coalesces concurrent readers matching the same brief path and dirty_gen onto an existing promise in inflightRepairs"
+    (witness "../../src/domain-do.ts" "../../src/graph.ts"))
+  (claim "ensureFresh registers each batch promise in inflightRepairs synchronously before awaiting and cleans up entries in a finally callback only when the entry still points to that promise"
+    (witness "../../src/domain-do.ts"))
+  (claim "repairDirtyBatch verifies ready dirty briefs in one shared WasmCheckSession with SQLite oracle_cache lookups before parallel runJevBatch calls, feeds verbalized witness views for cited upstream briefs, persists newly resolved oracle_cache entries, and frees the session in finally"
+    (witness "../../src/domain-do.ts"))
+  (claim "After settling, repairDirtyBatch inserts a checks row and clears dirty to 0 via WHERE path = ? AND dirty_gen = ? only when the brief still exists at the exact dirty_gen that started the repair"
+    (witness "../../src/domain-do.ts"))
+  (claim "ensureFresh loops up to maxAttempts so downstream waves become ready after upstream briefs clean up and concurrent writes bumping dirty_gen during an in-flight repair trigger a fresh pass"
+    (witness "../../src/domain-do.ts"))
+
+  (claim "Lazy revalidation repairs dirty briefs on read in topological order through generation-aware single-flight coalescing so upstream briefs verify before downstream briefs and concurrent writes mid-repair never lose their dirty mark"
+    (and
+      "GET /about calls ensureFresh on matching briefs and GET /briefs/:path calls ensureFresh when the brief exists before returning"
+      "GET /briefs and GET /status call ensureFresh on target or dirty briefs unless the query parameter repair=false is supplied"
+      "ensureFresh collects upstream cited briefs via collectUpstreamBriefs, selects dirty briefs whose upstream cited briefs are already clean via selectReadyDirtyBriefs, and coalesces concurrent readers matching the same brief path and dirty_gen onto an existing promise in inflightRepairs"
+      "ensureFresh registers each batch promise in inflightRepairs synchronously before awaiting and cleans up entries in a finally callback only when the entry still points to that promise"
+      "repairDirtyBatch verifies ready dirty briefs in one shared WasmCheckSession with SQLite oracle_cache lookups before parallel runJevBatch calls, feeds verbalized witness views for cited upstream briefs, persists newly resolved oracle_cache entries, and frees the session in finally"
+      "After settling, repairDirtyBatch inserts a checks row and clears dirty to 0 via WHERE path = ? AND dirty_gen = ? only when the brief still exists at the exact dirty_gen that started the repair"
+      "ensureFresh loops up to maxAttempts so downstream waves become ready after upstream briefs clean up and concurrent writes bumping dirty_gen during an in-flight repair trigger a fresh pass")))
+
+;; ── 6. Deletion & Audit Retention ────────────────────────────────────────────
+
+(detail
+  (claim "DELETE /briefs/:path deletes rows from edges, search_docs, and briefs without deleting immutable R2 blobs or historical rows in checks"
+    (witness "../../src/domain-do.ts"))
+  (claim "If a deleted brief is later re-created with the same path via POST /briefs/commit, dirty is set to 1 so reads revalidate before exposing verdicts"
+    (witness "../../src/domain-do.ts"))
+
+  (claim "Deleting a brief removes it from briefs, edges, and search_docs, preserves immutable R2 blobs and historical rows in checks, and dirties downstream citing briefs and namespace dependents"
+    (and
+      "DELETE /briefs/:path deletes rows from edges, search_docs, and briefs without deleting immutable R2 blobs or historical rows in checks"
+      "DELETE /briefs/:path calls dirtyTransitiveBriefsForTarget for citing briefs and calls dirtyDependentBriefs when the deleted brief had a non-null namespace")))

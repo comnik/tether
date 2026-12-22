@@ -17,6 +17,8 @@
 (name putContentAddressedBlob)
 (name handleMcpRequest)
 (name ensureFreshUrlWitnesses)
+(name dirtyTransitiveBriefsForTarget)
+(name dirtyDependentBriefs)
 
 ;; ── Explicit Cross-Repo Assumption ───────────────────────────────────────────
 
@@ -49,18 +51,18 @@
     (witness "../../src/index.ts"))
   (claim "GET or POST /smoke/jev dispatches to runJevSmokeTest and catches errors as HTTP 500 JSON"
     (witness "../../src/index.ts"))
-  (claim "Requests matching /domains/:space target a GroundedDomainDO instance keyed by idFromName(space)"
+  (claim "Requests matching /tethers/:tether target a GroundedDomainDO instance keyed by idFromName(tether)"
     (witness "../../src/index.ts"))
-  (claim "Requests to /domains/:space without a subpath default to forwarding /status"
+  (claim "Requests to /tethers/:tether without a subpath default to forwarding /status"
     (witness "../../src/index.ts"))
   (claim "Unmatched routes return HTTP 404 with the list of supported routes"
     (witness "../../src/index.ts"))
 
-  (claim "The Worker router isolates each domain space into its own GroundedDomainDO instance while exposing health and smoke endpoints"
+  (claim "The Worker router isolates each tether into its own GroundedDomainDO instance while exposing health and smoke endpoints"
     (and
       "GET /health returns service health, auth_enabled status, and engine metadata from getEngineInfo without requiring AUTH_TOKEN"
       "GET or POST /smoke/jev dispatches to runJevSmokeTest and catches errors as HTTP 500 JSON"
-      "Requests matching /domains/:space target a GroundedDomainDO instance keyed by idFromName(space)")))
+      "Requests matching /tethers/:tether target a GroundedDomainDO instance keyed by idFromName(tether)")))
 
 ;; ── 2. IO-Free autoground WASM Core & JS Bridge ──────────────────────────────
 
@@ -120,66 +122,66 @@
 (detail
   (claim "BLOBS is bound to an R2 bucket in cloudflare.config.ts"
     (witness "../../cloudflare.config.ts"))
-  (claim "putContentAddressedBlob hashes the space name and payload bytes with SHA-256, checks bucket.head for spaces/<space_sha256>/sha256/<content_sha256>, and writes via bucket.put only on a miss"
+  (claim "putContentAddressedBlob hashes the tether name and payload bytes with SHA-256, checks bucket.head for tethers/<tether_sha256>/sha256/<content_sha256>, and writes via bucket.put only on a miss"
     (witness "../../src/blobs.ts"))
-  (claim "In src/index.ts, PUT /domains/:space/notes encodes body.source as UTF-8, stores it in env.BLOBS via putContentAddressedBlob, and sends only metadata without source to POST /notes/commit on the DO"
+  (claim "In src/index.ts, PUT /tethers/:tether/briefs encodes body.source as UTF-8, stores it in env.BLOBS via putContentAddressedBlob, and sends only metadata without source to POST /briefs/commit on the DO"
     (witness "../../src/index.ts"))
-  (claim "In src/index.ts, PUT /domains/:space/witnesses accepts JSON text or base64 or raw binary with a uri query parameter, stores bytes in env.BLOBS via putContentAddressedBlob, and sends only metadata without content to POST /witnesses/commit on the DO"
+  (claim "In src/index.ts, PUT /tethers/:tether/witnesses accepts JSON text or base64 or raw binary with a uri query parameter, stores bytes in env.BLOBS via putContentAddressedBlob, and sends only metadata without content to POST /witnesses/commit on the DO"
     (witness "../../src/index.ts"))
   (claim "GroundedDomainDO never calls BLOBS.put"
     (witness "../../src/domain-do.ts"))
-  (claim "GroundedDomainDO exposes no HTTP route that accepts raw note source or witness payload bytes, handling ingestion exclusively via POST /notes/commit, POST /notes/publish, and POST /witnesses/commit"
+  (claim "GroundedDomainDO exposes no HTTP route that accepts raw brief source or witness payload bytes, handling ingestion exclusively via POST /briefs/commit, POST /briefs/publish, and POST /witnesses/commit"
     (witness "../../src/domain-do.ts"))
-  (claim "POST /notes/commit, POST /notes/publish, and POST /witnesses/commit enforce that r2_key matches spaces/<space_sha256>/sha256/<content_sha256> and matches x-tether-space-hash when provided"
+  (claim "POST /briefs/commit, POST /briefs/publish, and POST /witnesses/commit enforce that r2_key matches tethers/<tether_sha256>/sha256/<content_sha256> and matches x-tether-hash when provided"
     (witness "../../src/domain-do.ts"))
   (claim "POST /witnesses/commit checks blob existence with BLOBS.head without reading witness bytes and upserts the witnesses table"
     (witness "../../src/domain-do.ts"))
-  (claim "POST /notes/commit reads the committed brief text from BLOBS.get to inspect it against stored namespaces, upserts notes, and replaces the note's rows in edges"
+  (claim "POST /briefs/commit reads the committed brief text from BLOBS.get to inspect it against stored namespaces, upserts briefs, and replaces the brief's rows in edges"
     (witness "../../src/domain-do.ts"))
 
-  (claim "GroundedDomainDO never calls BLOBS.put and exposes no HTTP route accepting raw note source or witness payload bytes; uploads in src/index.ts write blobs to R2 via putContentAddressedBlob outside the DO and forward only content-addressed metadata"
+  (claim "GroundedDomainDO never calls BLOBS.put and exposes no HTTP route accepting raw brief source or witness payload bytes; uploads in src/index.ts write blobs to R2 via putContentAddressedBlob outside the DO and forward only content-addressed metadata"
     (and
       "BLOBS is bound to an R2 bucket in cloudflare.config.ts"
-      "putContentAddressedBlob hashes the space name and payload bytes with SHA-256, checks bucket.head for spaces/<space_sha256>/sha256/<content_sha256>, and writes via bucket.put only on a miss"
-      "In src/index.ts, PUT /domains/:space/notes encodes body.source as UTF-8, stores it in env.BLOBS via putContentAddressedBlob, and sends only metadata without source to POST /notes/commit on the DO"
-      "In src/index.ts, PUT /domains/:space/witnesses accepts JSON text or base64 or raw binary with a uri query parameter, stores bytes in env.BLOBS via putContentAddressedBlob, and sends only metadata without content to POST /witnesses/commit on the DO"
+      "putContentAddressedBlob hashes the tether name and payload bytes with SHA-256, checks bucket.head for tethers/<tether_sha256>/sha256/<content_sha256>, and writes via bucket.put only on a miss"
+      "In src/index.ts, PUT /tethers/:tether/briefs encodes body.source as UTF-8, stores it in env.BLOBS via putContentAddressedBlob, and sends only metadata without source to POST /briefs/commit on the DO"
+      "In src/index.ts, PUT /tethers/:tether/witnesses accepts JSON text or base64 or raw binary with a uri query parameter, stores bytes in env.BLOBS via putContentAddressedBlob, and sends only metadata without content to POST /witnesses/commit on the DO"
       "GroundedDomainDO never calls BLOBS.put"
-      "GroundedDomainDO exposes no HTTP route that accepts raw note source or witness payload bytes, handling ingestion exclusively via POST /notes/commit, POST /notes/publish, and POST /witnesses/commit"
-      "POST /notes/commit, POST /notes/publish, and POST /witnesses/commit enforce that r2_key matches spaces/<space_sha256>/sha256/<content_sha256> and matches x-tether-space-hash when provided"
+      "GroundedDomainDO exposes no HTTP route that accepts raw brief source or witness payload bytes, handling ingestion exclusively via POST /briefs/commit, POST /briefs/publish, and POST /witnesses/commit"
+      "POST /briefs/commit, POST /briefs/publish, and POST /witnesses/commit enforce that r2_key matches tethers/<tether_sha256>/sha256/<content_sha256> and matches x-tether-hash when provided"
       "POST /witnesses/commit checks blob existence with BLOBS.head without reading witness bytes and upserts the witnesses table")))
 
-;; ── 4. Invariant: Domain Spaces Are Isolated ─────────────────────────────────
+;; ── 4. Invariant: Tethers Are Isolated ───────────────────────────────────────
 
 (detail
-  (claim "src/index.ts routes /domains/:space requests to GroundedDomainDO via idFromName(space) and exposes no route to list spaces"
+  (claim "src/index.ts routes /tethers/:tether requests to GroundedDomainDO via idFromName(tether) and exposes no route to list tethers"
     (witness "../../src/index.ts"))
-  (claim "src/mcp.ts resolves GroundedDomainDO via idFromName(space) and exposes no tool, resource, or prompt to list spaces"
+  (claim "src/mcp.ts resolves GroundedDomainDO via idFromName(tether) and exposes no tool, resource, or prompt to list tethers"
     (witness "../../src/mcp.ts"))
-  (claim "In src/mcp.ts, handleMcpRequest passes defaultSpace to callTool, which rejects any space-scoped tool call (all tools other than read_skill) whose space argument differs from defaultSpace with isError true"
+  (claim "In src/mcp.ts, handleMcpRequest passes defaultTether to callTool, which rejects any tether-scoped tool call (all tools other than read_skill) whose tether argument differs from defaultTether with isError true"
     (witness "../../src/mcp.ts"))
-  (claim "GroundedDomainDO stores notes, edges, witnesses, checks, and oracle_cache in its own per-instance SQLite storage via ctx.storage.sql"
+  (claim "GroundedDomainDO stores briefs, edges, witnesses, checks, and oracle_cache in its own per-instance SQLite storage via ctx.storage.sql"
     (witness "../../src/domain-do.ts"))
-  (claim "GET /domains/:space/witnesses with include=blob resolves the witness r2_key from that space's GroundedDomainDO before reading env.BLOBS"
+  (claim "GET /tethers/:tether/witnesses with include=blob resolves the witness r2_key from that tether's GroundedDomainDO before reading env.BLOBS"
     (witness "../../src/index.ts"))
 
-  (claim "Domain spaces are isolated from one another: each space has its own SQLite Durable Object and per-space R2 key prefix, spaces cannot be enumerated via HTTP or MCP, and space-scoped MCP endpoints reject cross-space tool calls"
+  (claim "Tethers are isolated from one another: each tether has its own SQLite Durable Object and per-tether R2 key prefix, tethers cannot be enumerated via HTTP or MCP, and tether-scoped MCP endpoints reject cross-tether tool calls"
     (and
-      "src/index.ts routes /domains/:space requests to GroundedDomainDO via idFromName(space) and exposes no route to list spaces"
-      "src/mcp.ts resolves GroundedDomainDO via idFromName(space) and exposes no tool, resource, or prompt to list spaces"
-      "In src/mcp.ts, handleMcpRequest passes defaultSpace to callTool, which rejects any space-scoped tool call (all tools other than read_skill) whose space argument differs from defaultSpace with isError true"
-      "GroundedDomainDO stores notes, edges, witnesses, checks, and oracle_cache in its own per-instance SQLite storage via ctx.storage.sql"
-      "putContentAddressedBlob hashes the space name and payload bytes with SHA-256, checks bucket.head for spaces/<space_sha256>/sha256/<content_sha256>, and writes via bucket.put only on a miss"
-      "POST /notes/commit, POST /notes/publish, and POST /witnesses/commit enforce that r2_key matches spaces/<space_sha256>/sha256/<content_sha256> and matches x-tether-space-hash when provided"
-      "GET /domains/:space/witnesses with include=blob resolves the witness r2_key from that space's GroundedDomainDO before reading env.BLOBS")))
+      "src/index.ts routes /tethers/:tether requests to GroundedDomainDO via idFromName(tether) and exposes no route to list tethers"
+      "src/mcp.ts resolves GroundedDomainDO via idFromName(tether) and exposes no tool, resource, or prompt to list tethers"
+      "In src/mcp.ts, handleMcpRequest passes defaultTether to callTool, which rejects any tether-scoped tool call (all tools other than read_skill) whose tether argument differs from defaultTether with isError true"
+      "GroundedDomainDO stores briefs, edges, witnesses, checks, and oracle_cache in its own per-instance SQLite storage via ctx.storage.sql"
+      "putContentAddressedBlob hashes the tether name and payload bytes with SHA-256, checks bucket.head for tethers/<tether_sha256>/sha256/<content_sha256>, and writes via bucket.put only on a miss"
+      "POST /briefs/commit, POST /briefs/publish, and POST /witnesses/commit enforce that r2_key matches tethers/<tether_sha256>/sha256/<content_sha256> and matches x-tether-hash when provided"
+      "GET /tethers/:tether/witnesses with include=blob resolves the witness r2_key from that tether's GroundedDomainDO before reading env.BLOBS")))
 
-;; ── 5. GroundedDomainDO Storage & Bi-Directional Index ───────────────────────
+;; ── 5. GroundedDomainDO Storage, Unified Namespace & Bi-Directional Index ────
 
 (detail
   (claim "GroundedDomainDO initializes its SQLite schema inside ctx.blockConcurrencyWhile in its constructor"
     (witness "../../src/domain-do.ts"))
-  (claim "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, oracle_cache, and search_docs plus an FTS5 virtual table search_fts over verified claims and assumptions"
+  (claim "GroundedDomainDO defines SQLite tables briefs, edges, witnesses, checks, oracle_cache, and search_docs plus an FTS5 virtual table search_fts over verified claims and assumptions"
     (witness "../../src/domain-do.ts"))
-  (claim "The edges table has primary key (note_path, witness_uri) and indexes on (witness_uri, note_path) and (witness_prefix, note_path)"
+  (claim "The edges table has primary key (brief_path, witness_uri) and indexes on (witness_uri, brief_path) and (witness_prefix, brief_path)"
     (witness "../../src/domain-do.ts"))
   (claim "The oracle_cache table uses composite primary key (digest, model)"
     (witness "../../src/domain-do.ts"))
@@ -189,31 +191,37 @@
   (claim "GroundedDomainDO initializes its SQLite schema with forward and reverse edge indexes, a model-scoped oracle cache, and a native FTS5 index over verified claims and assumptions"
     (and
       "GroundedDomainDO initializes its SQLite schema inside ctx.blockConcurrencyWhile in its constructor"
-      "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, oracle_cache, and search_docs plus an FTS5 virtual table search_fts over verified claims and assumptions"
-      "The edges table has primary key (note_path, witness_uri) and indexes on (witness_uri, note_path) and (witness_prefix, note_path)"
+      "GroundedDomainDO defines SQLite tables briefs, edges, witnesses, checks, oracle_cache, and search_docs plus an FTS5 virtual table search_fts over verified claims and assumptions"
+      "The edges table has primary key (brief_path, witness_uri) and indexes on (witness_uri, brief_path) and (witness_prefix, brief_path)"
       "The oracle_cache table uses composite primary key (digest, model)")))
 
 (detail
-  (claim "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or browses notes hierarchically by path_prefix with optional recursive=false and directories"
+  (claim "GET /briefs joins briefs with edges to look up briefs by exact witness uri or by witness prefix via LIKE, or browses briefs hierarchically by path_prefix with optional recursive=false and directories"
     (witness "../../src/domain-do.ts"))
-  (claim "dirtyNotesForWitness queries edges by witness_uri to mark citing notes dirty and increment dirty_gen"
+  (claim "dirtyTransitiveBriefsForTarget walks edges via collectDownstreamBriefs to transitively mark citing briefs dirty and increment dirty_gen"
+    (witness "../../src/domain-do.ts" "../../src/graph.ts"))
+  (claim "repairDirtyBatch queries edges by brief_path to discover cited witness_uri targets for dirty briefs"
     (witness "../../src/domain-do.ts"))
-  (claim "repairDirtyBatch queries edges by note_path to discover cited witness URIs for dirty notes"
+  (claim "POST /briefs/commit and POST /briefs/publish reject brief paths already occupied by a witness with HTTP 409, and POST /witnesses/commit rejects witness uris already occupied by a brief with HTTP 409"
     (witness "../../src/domain-do.ts"))
+  (claim "POST /briefs/commit and POST /briefs/publish check findBriefCycle and return HTTP 400 when a brief directly or transitively cites itself"
+    (witness "../../src/domain-do.ts" "../../src/graph.ts"))
 
-  (claim "SQLite edges support both note-to-witness and witness-to-note lookups"
+  (claim "GroundedDomainDO uses SQLite edges for both brief-to-witness and witness-to-brief lookups, rejects cyclic brief citations, and enforces non-colliding brief and witness paths"
     (and
-      "GroundedDomainDO defines SQLite tables notes, edges, witnesses, checks, oracle_cache, and search_docs plus an FTS5 virtual table search_fts over verified claims and assumptions"
-      "GET /notes joins notes with edges to look up notes by exact witness uri or by witness prefix via LIKE, or browses notes hierarchically by path_prefix with optional recursive=false and directories"
-      "dirtyNotesForWitness queries edges by witness_uri to mark citing notes dirty and increment dirty_gen"
-      "repairDirtyBatch queries edges by note_path to discover cited witness URIs for dirty notes")))
+      "GroundedDomainDO defines SQLite tables briefs, edges, witnesses, checks, oracle_cache, and search_docs plus an FTS5 virtual table search_fts over verified claims and assumptions"
+      "GET /briefs joins briefs with edges to look up briefs by exact witness uri or by witness prefix via LIKE, or browses briefs hierarchically by path_prefix with optional recursive=false and directories"
+      "dirtyTransitiveBriefsForTarget walks edges via collectDownstreamBriefs to transitively mark citing briefs dirty and increment dirty_gen"
+      "repairDirtyBatch queries edges by brief_path to discover cited witness_uri targets for dirty briefs"
+      "POST /briefs/commit and POST /briefs/publish reject brief paths already occupied by a witness with HTTP 409, and POST /witnesses/commit rejects witness uris already occupied by a brief with HTTP 409"
+      "POST /briefs/commit and POST /briefs/publish check findBriefCycle and return HTTP 400 when a brief directly or transitively cites itself")))
 
 ;; ── 6. Invariant: Reads Always Return Fresh Results Modulo URL TTL ───────────
 
 (detail
-  (claim "Before forwarding to GroundedDomainDO, src/index.ts runs ensureFreshUrlWitnesses on GET and POST /about, GET /search (unless repair=false), GET /notes (unless repair=false), and GET /notes/:path"
+  (claim "Before forwarding to GroundedDomainDO, src/index.ts runs ensureFreshUrlWitnesses on GET and POST /about, GET /search (unless repair=false), GET /briefs (unless repair=false), and GET /briefs/:path"
     (witness "../../src/index.ts"))
-  (claim "In src/mcp.ts, about, search, list_notes, get_note, and get_witness call ensureFreshUrlWitnesses before querying GroundedDomainDO"
+  (claim "In src/mcp.ts, about, search, list_briefs, get_brief, and get_witness call ensureFreshUrlWitnesses before querying GroundedDomainDO"
     (witness "../../src/mcp.ts"))
   (claim "ensureFreshUrlWitnesses posts to /witnesses/claim-expired using URL_WITNESS_TTL_MS (5 minutes), calls syncUrlWitness for each claimed URI, and calls touchWitness with a 30-second fail-open URL_ERROR_BACKOFF_MS error backoff on origin errors"
     (witness "../../src/fetch-witness.ts"))
@@ -221,11 +229,11 @@
     (witness "../../src/fetch-witness.ts"))
   (claim "POST /witnesses/claim-expired in GroundedDomainDO coordinates single-flight URL refresh claiming through inflightUrlRefreshes for https witnesses past the 5-minute DEFAULT_URL_WITNESS_TTL_MS"
     (witness "../../src/domain-do.ts"))
-  (claim "POST /witnesses/commit dirties citing notes via dirtyNotesForWitness only when content_sha256 changes, and DELETE /witnesses dirties citing notes"
+  (claim "POST /witnesses/commit dirties downstream citing briefs via dirtyTransitiveBriefsForTarget only when content_sha256 changes, and DELETE /witnesses dirties downstream citing briefs"
     (witness "../../src/domain-do.ts"))
-  (claim "Creating, updating with a changed content_sha256, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
+  (claim "Creating, updating with a changed content_sha256, or deleting a namespaced brief marks dependent briefs with has_requires set dirty via dirtyDependentBriefs"
     (witness "../../src/domain-do.ts"))
-  (claim "POST /notes/commit marks the written note dirty, and POST /notes/publish marks the written note dirty if any cited witness or other namespaced note changed while verification was in flight"
+  (claim "POST /briefs/commit marks the written brief dirty, and POST /briefs/publish marks the written brief dirty if any cited witness, upstream cited brief, or other namespaced brief changed while verification was in flight"
     (witness "../../src/domain-do.ts"))
   (claim "GroundedDomainDO exposes no /check or /recheck route"
     (witness "../../src/domain-do.ts"))
@@ -233,34 +241,34 @@
     (witness "../../src/index.ts"))
   (claim "src/mcp.ts exposes no check or recheck tool"
     (witness "../../src/mcp.ts"))
-  (claim "In GroundedDomainDO, GET and POST /about call ensureFresh, GET /notes/:path calls ensureFresh for existing notes, and GET /search, GET /notes, and GET /status call ensureFresh unless repair=false"
+  (claim "In GroundedDomainDO, GET and POST /about call ensureFresh, GET /briefs/:path calls ensureFresh for existing briefs, and GET /search, GET /briefs, and GET /status call ensureFresh unless repair=false"
     (witness "../../src/domain-do.ts"))
-  (claim "ensureFresh coalesces concurrent readers through inflightRepairs keyed by note path and dirty_gen and loops up to 5 attempts if a concurrent write bumps dirty_gen mid-repair"
+  (claim "ensureFresh expands the upstream brief closure via collectUpstreamBriefs, selects dirty briefs whose upstream cited briefs are clean via selectReadyDirtyBriefs, coalesces concurrent readers through inflightRepairs keyed by brief path and dirty_gen, and loops up to maxAttempts if writes bump dirty_gen or downstream waves become ready"
+    (witness "../../src/domain-do.ts" "../../src/graph.ts"))
+  (claim "repairDirtyBatch loads namespaces, available cited witness blobs, and verbalized witness views of cited upstream briefs into one WasmCheckSession, resolves oracle_cache hits before running drained batches in parallel with runJevBatch, persists newly resolved answers and checks, and clears dirty only when dirty_gen still matches"
     (witness "../../src/domain-do.ts"))
-  (claim "repairDirtyBatch loads namespaces and available cited witness blobs into one WasmCheckSession, resolves oracle_cache hits before running drained batches in parallel with runJevBatch, persists newly resolved answers and checks, and clears dirty only when dirty_gen still matches"
+  (claim "repairDirtyBatch skips missing witness blobs while throwing if a target brief blob is missing from BLOBS, catches batch errors via session.failBatch, and frees the WasmCheckSession in a finally block"
     (witness "../../src/domain-do.ts"))
-  (claim "repairDirtyBatch skips missing witness blobs while throwing if a target note blob is missing from BLOBS, catches batch errors via session.failBatch, and frees the WasmCheckSession in a finally block"
-    (witness "../../src/domain-do.ts"))
-  (claim "POST /notes/publish and POST /notes/commit enforce compare-and-swap via checkCas both before async work and right before SQLite writes, returning HTTP 409 on missing or mismatched expected_sha256 for existing notes"
+  (claim "POST /briefs/publish and POST /briefs/commit enforce compare-and-swap via checkCas both before async work and right before SQLite writes, returning HTTP 409 on missing or mismatched expected_sha256 for existing briefs"
     (witness "../../src/domain-do.ts"))
 
-  (claim "Reading a note via about, search, notes/:path, or notes (unless repair=false) returns a freshly verified result modulo the 5-minute external URL TTL (with 30-second fail-open origin error backoff and a 5-attempt repair loop cap), while note writes enforce CAS and no manual check or recheck API is exposed"
+  (claim "Reading a brief via about, search, briefs/:path, or briefs (unless repair=false) returns a freshly verified result modulo the 5-minute external URL TTL (with 30-second fail-open origin error backoff and topological read-repair), while brief writes enforce CAS and no manual check or recheck API is exposed"
     (and
-      "Before forwarding to GroundedDomainDO, src/index.ts runs ensureFreshUrlWitnesses on GET and POST /about, GET /search (unless repair=false), GET /notes (unless repair=false), and GET /notes/:path"
-      "In src/mcp.ts, about, search, list_notes, get_note, and get_witness call ensureFreshUrlWitnesses before querying GroundedDomainDO"
+      "Before forwarding to GroundedDomainDO, src/index.ts runs ensureFreshUrlWitnesses on GET and POST /about, GET /search (unless repair=false), GET /briefs (unless repair=false), and GET /briefs/:path"
+      "In src/mcp.ts, about, search, list_briefs, get_brief, and get_witness call ensureFreshUrlWitnesses before querying GroundedDomainDO"
       "ensureFreshUrlWitnesses posts to /witnesses/claim-expired using URL_WITNESS_TTL_MS (5 minutes), calls syncUrlWitness for each claimed URI, and calls touchWitness with a 30-second fail-open URL_ERROR_BACKOFF_MS error backoff on origin errors"
       "syncUrlWitness sends if-none-match and if-modified-since headers when validators exist, calls touchWitness on HTTP 304, and stores ok responses via putContentAddressedBlob before committing to POST /witnesses/commit"
       "POST /witnesses/claim-expired in GroundedDomainDO coordinates single-flight URL refresh claiming through inflightUrlRefreshes for https witnesses past the 5-minute DEFAULT_URL_WITNESS_TTL_MS"
-      "POST /witnesses/commit dirties citing notes via dirtyNotesForWitness only when content_sha256 changes, and DELETE /witnesses dirties citing notes"
-      "Creating, updating with a changed content_sha256, or deleting a namespaced note marks dependent notes with has_requires set dirty via dirtyDependentNotes"
-      "POST /notes/commit marks the written note dirty, and POST /notes/publish marks the written note dirty if any cited witness or other namespaced note changed while verification was in flight"
+      "POST /witnesses/commit dirties downstream citing briefs via dirtyTransitiveBriefsForTarget only when content_sha256 changes, and DELETE /witnesses dirties downstream citing briefs"
+      "Creating, updating with a changed content_sha256, or deleting a namespaced brief marks dependent briefs with has_requires set dirty via dirtyDependentBriefs"
+      "POST /briefs/commit marks the written brief dirty, and POST /briefs/publish marks the written brief dirty if any cited witness, upstream cited brief, or other namespaced brief changed while verification was in flight"
       "GroundedDomainDO exposes no /check or /recheck route"
       "src/index.ts exposes no /check or /recheck route"
       "src/mcp.ts exposes no check or recheck tool"
-      "In GroundedDomainDO, GET and POST /about call ensureFresh, GET /notes/:path calls ensureFresh for existing notes, and GET /search, GET /notes, and GET /status call ensureFresh unless repair=false"
-      "ensureFresh coalesces concurrent readers through inflightRepairs keyed by note path and dirty_gen and loops up to 5 attempts if a concurrent write bumps dirty_gen mid-repair"
-      "repairDirtyBatch loads namespaces and available cited witness blobs into one WasmCheckSession, resolves oracle_cache hits before running drained batches in parallel with runJevBatch, persists newly resolved answers and checks, and clears dirty only when dirty_gen still matches"
-      "POST /notes/publish and POST /notes/commit enforce compare-and-swap via checkCas both before async work and right before SQLite writes, returning HTTP 409 on missing or mismatched expected_sha256 for existing notes")))
+      "In GroundedDomainDO, GET and POST /about call ensureFresh, GET /briefs/:path calls ensureFresh for existing briefs, and GET /search, GET /briefs, and GET /status call ensureFresh unless repair=false"
+      "ensureFresh expands the upstream brief closure via collectUpstreamBriefs, selects dirty briefs whose upstream cited briefs are clean via selectReadyDirtyBriefs, coalesces concurrent readers through inflightRepairs keyed by brief path and dirty_gen, and loops up to maxAttempts if writes bump dirty_gen or downstream waves become ready"
+      "repairDirtyBatch loads namespaces, available cited witness blobs, and verbalized witness views of cited upstream briefs into one WasmCheckSession, resolves oracle_cache hits before running drained batches in parallel with runJevBatch, persists newly resolved answers and checks, and clears dirty only when dirty_gen still matches"
+      "POST /briefs/publish and POST /briefs/commit enforce compare-and-swap via checkCas both before async work and right before SQLite writes, returning HTTP 409 on missing or mismatched expected_sha256 for existing briefs")))
 
 (detail
   (claim "runJevBatch invokes ai.run on the Workers AI binding using typesafe/jev-1.14.0 as its default model id and default AI Gateway"

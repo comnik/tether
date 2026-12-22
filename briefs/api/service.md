@@ -3,11 +3,11 @@
 ## Sub-features
 
 - **Service health & engine info:** Confirms the Worker isolate is alive and the `autoground` WASM module initializes synchronously, returning compiled engine defaults (`default_model`, `question_budget`, `default_body_bytes`).
-- **Live Workers AI smoke test:** Runs an end-to-end verification pass through `WasmCheckSession` → `JevBatcher` → `env.AI.run("typesafe/jev", ...)` → `JevBatch::parse_response` → `Prepared::settle`, covering both multi-brief text claim deduplication/batching and an optional 280×280 PNG image witness.
+- **Live Workers AI smoke test:** Runs an end-to-end verification pass through `WasmCheckSession` → `JevBatcher` → `env.AI.run("typesafe/jev-1.14.0", ...)` → `JevBatch::parse_response` → `Prepared::settle`, covering both multi-brief text claim deduplication/batching and an optional 280×280 PNG image witness.
 - **Route discovery fallback:** Unknown paths return HTTP `404` with the list of supported routes.
-
-- **Minimal read-only web UI:** `GET /`, `GET /ui`, and `GET /ui/:space` serve a lightweight HTML viewer (`src/ui.ts`) for browsing verified claims, explicit assumptions, notes, witnesses, and drifted links.
-- **Optional bearer authentication:** When the `AUTH_TOKEN` secret is set, API routes other than `GET /health`, the static UI shell (`GET /`, `GET /ui`, `GET /ui/:space`), and HMAC-authenticated GitHub webhooks require `Authorization: Bearer <AUTH_TOKEN>` (returning HTTP `401` JSON on mismatch). `GET /health` reports `auth_enabled`.
+- **Minimal read-only web UI:** `GET /`, `GET /ui`, and `GET /ui/:tether` serve a lightweight HTML viewer (`src/ui.ts`) for browsing verbalized briefs, proof trees, witnesses, and drifted links, plus a `.zip` export trigger.
+- **Zero-dependency `.zip` export:** `GET /tethers/:tether/export` downloads a replayable `.zip` archive (`manifest.json`, `witnesses/...`, `briefs/...`) assembled in the stateless Worker directly from R2 (`src/export.ts`, `src/zip.ts`).
+- **Optional bearer authentication:** When the `AUTH_TOKEN` secret is set, API routes other than `GET /health`, the static UI shell (`GET /`, `GET /ui`, `GET /ui/:tether`), and HMAC-authenticated GitHub webhooks require `Authorization: Bearer <AUTH_TOKEN>` (returning HTTP `401` JSON on mismatch). `GET /health` reports `auth_enabled`.
 
 <!--
 ```brief
@@ -16,8 +16,11 @@
 (claim "GET /health returns HTTP 200 JSON containing ok true, service tether, auth_enabled, and engine info from getEngineInfo"
   (witness "../../src/index.ts"))
 
-(claim "GET /, GET /ui, and GET /ui/:space serve the HTML web view from renderWebUi without requiring AUTH_TOKEN"
+(claim "GET /, GET /ui, and GET /ui/:tether serve the HTML web view from renderWebUi without requiring AUTH_TOKEN"
   (witness "../../src/index.ts" "../../src/ui.ts"))
+
+(claim "GET /tethers/:tether/export dispatches to handleWorkerExportTether to build a zip archive containing manifest.json, witnesses, and briefs from env.BLOBS"
+  (witness "../../src/index.ts" "../../src/export.ts"))
 
 (claim "When env.AUTH_TOKEN is set, src/index.ts checks Authorization Bearer using timingSafeEqual on protected API routes and returns HTTP 401 JSON on failure"
   (witness "../../src/index.ts"))
@@ -33,6 +36,8 @@
 ## How to reach it
 
 - `GET /health`
+- `GET /`, `GET /ui`, `GET /ui/:tether`
+- `GET /tethers/:tether/export`
 - `GET /smoke/jev` or `POST /smoke/jev`
   - Optional parameters (JSON body on `POST` or query string on `GET`): `model` (defaults to `typesafe/jev-1.14.0`), `stripBodyModel` (`boolean`, defaults to `true`), `includeImage` (`boolean`, defaults to `true`).
 - Local CLI runner: `npm run smoke:jev` (`scripts/smoke-jev.mjs`), which starts `cf dev`, waits for `/health`, and POSTs to `/smoke/jev`.
