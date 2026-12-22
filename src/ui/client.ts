@@ -661,7 +661,15 @@ export const UI_CLIENT_SCRIPT = `
 
   /* ── Roam-style Recursive Proof Tree Renderer ───────────────────────── */
 
-  function renderClaimNode(node, paneIndex, depth = 0) {
+  function claimHasChildren(node) {
+    return (Array.isArray(node.children) && node.children.length > 0) || Boolean(node.implication);
+  }
+
+  function hasNestedProofs(list) {
+    return (list || []).some((n) => claimHasChildren(n));
+  }
+
+  function renderClaimNode(node, paneIndex, depth = 0, showGutter = false) {
     const children = [];
     if (Array.isArray(node.children)) children.push(...node.children);
     if (node.implication) children.push(node.implication);
@@ -689,16 +697,21 @@ export const UI_CLIENT_SCRIPT = `
         (node.failure.path ? " (" + esc(node.failure.path) + ")" : "") + "</div>"
       : "";
 
+    const childHasNested = hasNestedProofs(children);
     const childrenHtml = hasChildren
-      ? '<div class="claim-children">' + children.map((c) => renderClaimNode(c, paneIndex, depth + 1)).join("") + "</div>"
+      ? '<div class="claim-children">' + children.map((c) => renderClaimNode(c, paneIndex, depth + 1, childHasNested)).join("") + "</div>"
       : "";
+
+    const toggleHtml = hasChildren
+      ? '<button class="claim-toggle" data-toggle-claim title="Toggle nested proof steps">' + (startCollapsed ? "▸" : "▾") + "</button>"
+      : showGutter
+        ? '<span class="claim-gutter" aria-hidden="true"></span>'
+        : "";
 
     return (
       '<div class="claim-node' + (startCollapsed ? " collapsed" : "") + '">' +
         '<div class="claim-row">' +
-          '<button class="claim-toggle' + (hasChildren ? "" : " leaf") + '" data-toggle-claim title="' +
-          (hasChildren ? "Toggle proof subtree" : "Leaf claim") + '">' +
-          (hasChildren ? (startCollapsed ? "▸" : "▾") : "•") + "</button>" +
+          toggleHtml +
           '<span class="claim-status-icon ' + iconCls + '">' + iconChar + "</span>" +
           '<div class="claim-body">' +
             '<div class="claim-text">' + esc(node.text || node.expanded || "") + "</div>" +
@@ -926,17 +939,20 @@ export const UI_CLIENT_SCRIPT = `
           "</div>";
       }
     } else if (pane.tab === "proof") {
+      const nested = hasNestedProofs(claims);
       contentHtml =
         '<div class="section-heading">' +
           '<span>Proof outliner (' + claims.length + ")</span>" +
-          '<span style="display:flex;gap:6px">' +
-            '<button class="btn-subtle" data-expand-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Expand all</button>' +
-            '<button class="btn-subtle" data-collapse-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Collapse</button>' +
-          "</span>" +
+          (nested
+            ? '<span style="display:flex;gap:6px">' +
+                '<button class="btn-subtle" data-expand-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Expand proofs</button>' +
+                '<button class="btn-subtle" data-collapse-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Collapse proofs</button>' +
+              "</span>"
+            : "") +
         "</div>" +
         (claims.length === 0
           ? '<div class="muted">No checked claims in this note.</div>'
-          : '<div class="outliner">' + claims.map((c) => renderClaimNode(c, paneIndex, 0)).join("") + "</div>") +
+          : '<div class="outliner">' + claims.map((c) => renderClaimNode(c, paneIndex, 0, nested)).join("") + "</div>") +
         (assumptions.length > 0
           ? '<div class="callout assumptions" style="margin-top:20px">' +
               '<div class="callout-title"><mark>Explicit assumptions</mark> <span class="margin-note">(' + assumptions.length + ")</span></div>" +
@@ -961,15 +977,18 @@ export const UI_CLIENT_SCRIPT = `
         );
       }
       if (claims.length > 0) {
+        const nested = hasNestedProofs(claims);
         parts.push(
           '<div class="section-heading">' +
-            '<span>Verified claims &amp; proofs (' + claims.length + ")</span>" +
-            '<span style="display:flex;gap:6px">' +
-              '<button class="btn-subtle" data-expand-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Expand all</button>' +
-              '<button class="btn-subtle" data-collapse-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Collapse</button>' +
-            "</span>" +
+            '<span>' + (nested ? "Verified claims &amp; proofs" : "Verified claims") + " (" + claims.length + ")</span>" +
+            (nested
+              ? '<span style="display:flex;gap:6px">' +
+                  '<button class="btn-subtle" data-expand-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Expand proofs</button>' +
+                  '<button class="btn-subtle" data-collapse-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Collapse proofs</button>' +
+                "</span>"
+              : "") +
           "</div>" +
-          '<div class="outliner">' + claims.map((c) => renderClaimNode(c, paneIndex, 0)).join("") + "</div>"
+          '<div class="outliner">' + claims.map((c) => renderClaimNode(c, paneIndex, 0, nested)).join("") + "</div>"
         );
       }
 

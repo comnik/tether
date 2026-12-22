@@ -865,15 +865,13 @@ mark {
 .claim-row {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 8px;
+  gap: 10px;
+  padding: 10px 0;
   border-bottom: 1px solid var(--line);
-  transition: background-color 140ms ease;
 }
-.claim-row:hover { background: var(--ground); }
 
 .claim-toggle {
-  width: 20px;
+  width: 18px;
   height: 22px;
   padding: 0;
   margin-top: 1px;
@@ -885,8 +883,10 @@ mark {
   flex-shrink: 0;
 }
 .claim-toggle:hover { background: var(--ground-hover); color: var(--ink); }
-.claim-toggle.leaf { cursor: default; opacity: 0.4; }
-.claim-toggle.leaf:hover { background: transparent; }
+.claim-gutter {
+  width: 18px;
+  flex-shrink: 0;
+}
 
 .claim-status-icon {
   width: 20px;
