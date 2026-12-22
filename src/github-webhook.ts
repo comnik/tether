@@ -83,7 +83,7 @@ function matchesRepoPath(witnessUri: string, repoFullName: string, relPath: stri
  *    lazy single-flight read-repair on the next read.
  */
 export async function handleGitHubWebhook(
-  space: string,
+  tether: string,
   request: Request,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
@@ -142,14 +142,14 @@ export async function handleGitHubWebhook(
     }
   }
 
-  // Load all tracked witnesses in this space to find which changed files are actually cited.
+  // Load all tracked witnesses in this tether to find which changed files are actually cited.
   const witResp = await stub.fetch(new Request("https://tether.internal/witnesses", { method: "GET" }));
   const witData = witResp.ok
     ? ((await witResp.json()) as { witnesses?: Array<{ uri: string }> })
     : { witnesses: [] };
   const trackedUris = (witData.witnesses ?? []).map((w) => w.uri);
 
-  const dirtiedNotePaths = new Set<string>();
+  const dirtiedBriefPaths = new Set<string>();
   const updatedWitnesses: Array<{ uri: string; path: string; status: string; error?: string }> = [];
   const removedWitnesses: string[] = [];
 
@@ -157,7 +157,7 @@ export async function handleGitHubWebhook(
     const matchedUris = trackedUris.filter((u) => matchesRepoPath(u, repoFullName, relPath));
     for (const uri of matchedUris) {
       const rawUrl = `https://raw.githubusercontent.com/${repoFullName}/${commitSha}/${relPath}`;
-      const outcome = await syncUrlWitness(space, uri, env, stub, {
+      const outcome = await syncUrlWitness(tether, uri, env, stub, {
         forceFetch: true,
         overrideFetchUrl: rawUrl,
         overrideEtag: commitSha,
@@ -168,8 +168,8 @@ export async function handleGitHubWebhook(
         status: outcome.status,
         ...(outcome.error ? { error: outcome.error } : {}),
       });
-      for (const notePath of outcome.dirtied_note_paths ?? []) {
-        dirtiedNotePaths.add(notePath);
+      for (const briefPath of outcome.dirtied_brief_paths ?? []) {
+        dirtiedBriefPaths.add(briefPath);
       }
     }
   }
@@ -184,10 +184,10 @@ export async function handleGitHubWebhook(
       );
       if (delResp.ok) {
         const delData = (await delResp.json().catch(() => ({}))) as {
-          dirtied_note_paths?: string[];
+          dirtied_brief_paths?: string[];
         };
-        for (const notePath of delData.dirtied_note_paths ?? []) {
-          dirtiedNotePaths.add(notePath);
+        for (const briefPath of delData.dirtied_brief_paths ?? []) {
+          dirtiedBriefPaths.add(briefPath);
         }
       }
       removedWitnesses.push(uri);
@@ -201,6 +201,6 @@ export async function handleGitHubWebhook(
     commit: commitSha,
     updated_witnesses: updatedWitnesses,
     removed_witnesses: removedWitnesses,
-    dirtied_note_paths: [...dirtiedNotePaths],
+    dirtied_brief_paths: [...dirtiedBriefPaths],
   });
 }

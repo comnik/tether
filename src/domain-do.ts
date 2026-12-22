@@ -1,14 +1,23 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
+import {
+  type BriefEdgeMap,
+  collectDownstreamBriefs,
+  collectUpstreamBriefs,
+  findBriefCycle,
+  selectReadyDirtyBriefs,
+} from "./graph";
 import { runJevBatch, WORKERS_AI_JEV_MODEL } from "./jev";
-import { decodeUrlNotePath, normalizeDirPrefix, normalizeNotePath } from "./paths";
+import { decodeUrlBriefPath, normalizeBriefPath, normalizeDirPrefix } from "./paths";
 import { buildFts5Query, extractSearchEntries } from "./search";
 import {
-  type ClaimNodeReport,
-  getEngineInfo,
-  inspectBrief,
-  WasmCheckSession,
-} from "./wasm";
+  extractReportAssumptions,
+  extractReportStatements,
+  type InheritedAssumption,
+  verbalizeBriefReader,
+  verbalizeBriefWitness,
+} from "./verbalize";
+import { type ClaimNodeReport, getEngineInfo, inspectBrief, WasmCheckSession } from "./wasm";
 
 function collectClaimFailures(claims: ClaimNodeReport[]): Array<{
   text: string;
@@ -37,29 +46,24 @@ function witnessPrefixOf(uri: string): string {
   return idx > 0 ? uri.slice(0, idx) : "";
 }
 
-function assertContentAddressedKey(
-  r2Key: string,
-  sha256: string,
-  expectedSpaceHash?: string | null,
-): void {
+function assertContentAddressedKey(r2Key: string, sha256: string, expectedTetherHash?: string | null): void {
   if (!/^[0-9a-f]{64}$/.test(sha256)) {
     throw new Error("`content_sha256` must be a 64-character lowercase hex SHA-256 digest");
   }
-  const m = r2Key.match(/^spaces\/([0-9a-f]{64})\/sha256\/([0-9a-f]{64})$/);
+  const m = r2Key.match(/^tethers\/([0-9a-f]{64})\/sha256\/([0-9a-f]{64})$/);
   if (!m || m[2] !== sha256) {
-    throw new Error("`r2_key` must match `spaces/<space_sha256>/sha256/<content_sha256>`");
+    throw new Error("`r2_key` must match `tethers/<tether_sha256>/sha256/<content_sha256>`");
   }
-  if (expectedSpaceHash && m[1] !== expectedSpaceHash) {
-    throw new Error("`r2_key` space prefix does not match target domain space");
+  if (expectedTetherHash && m[1] !== expectedTetherHash) {
+    throw new Error("`r2_key` prefix does not match target tether");
   }
 }
 
-type NoteRow = {
+type BriefRow = {
   path: string;
   namespace: string | null;
   r2_key: string;
   content_sha256: string;
-  is_markdown: number;
   claim_count: number;
   dirty: number;
   dirty_gen: number;
@@ -84,8 +88,8 @@ const URL_REFRESH_CLAIM_TIMEOUT_MS = 20_000;
 
 type CheckRow = {
   id: string;
-  note_path: string;
-  note_sha256: string;
+  brief_path: string;
+  brief_sha256: string;
   verdict: string;
   verified_claims: number;
   total_claims: number;
@@ -99,7 +103,7 @@ type CheckRow = {
 export class GroundedDomainDO extends DurableObject<Env> {
   private readonly sql: SqlStorage;
   /**
-   * Per-note single-flight repair table so bursts of concurrent readers in this
+   * Per-brief single-flight repair table so bursts of concurrent readers in this
    * isolate coalesce onto one batched WasmCheckSession per dirty generation.
    */
   private readonly inflightRepairs = new Map<string, { gen: number; promise: Promise<void> }>();
@@ -121,28 +125,32 @@ export class GroundedDomainDO extends DurableObject<Env> {
   }
 
   private initSchema(): void {
-    // Drop pre-path-unification dev tables (which used separate `id` + `path` and legacy keys).
-    const existingNoteCols = this.sql
-      .exec<{ name: string }>("PRAGMA table_info(notes)")
-      .toArray()
-      .map((c) => c.name);
-    if (existingNoteCols.includes("id")) {
+    // Cleanly reset legacy pre-v2 `notes` tables while preserving `oracle_cache`
+    // so replaying exported spaces benefits from cached Jev answers.
+    const hasLegacyNotes =
+      this.sql
+        .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'notes'")
+        .toArray().length > 0;
+    if (hasLegacyNotes) {
       this.sql.exec(`
+        DROP TRIGGER IF EXISTS search_docs_ai;
+        DROP TRIGGER IF EXISTS search_docs_ad;
+        DROP TRIGGER IF EXISTS search_docs_au;
+        DROP TABLE IF EXISTS search_fts;
+        DROP TABLE IF EXISTS search_docs;
         DROP TABLE IF EXISTS edges;
         DROP TABLE IF EXISTS checks;
         DROP TABLE IF EXISTS notes;
         DROP TABLE IF EXISTS witnesses;
-        DROP TABLE IF EXISTS oracle_cache;
       `);
     }
 
     this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS notes (
+      CREATE TABLE IF NOT EXISTS briefs (
         path TEXT PRIMARY KEY,
         namespace TEXT,
         r2_key TEXT NOT NULL,
         content_sha256 TEXT NOT NULL,
-        is_markdown INTEGER NOT NULL DEFAULT 0,
         claim_count INTEGER NOT NULL DEFAULT 0,
         dirty INTEGER NOT NULL DEFAULT 1,
         dirty_gen INTEGER NOT NULL DEFAULT 1,
@@ -150,17 +158,17 @@ export class GroundedDomainDO extends DurableObject<Env> {
         updated_at INTEGER NOT NULL
       );
 
-      CREATE INDEX IF NOT EXISTS idx_notes_namespace ON notes(namespace);
+      CREATE INDEX IF NOT EXISTS idx_briefs_namespace ON briefs(namespace);
 
       CREATE TABLE IF NOT EXISTS edges (
-        note_path TEXT NOT NULL,
+        brief_path TEXT NOT NULL,
         witness_uri TEXT NOT NULL,
         witness_prefix TEXT NOT NULL,
-        PRIMARY KEY (note_path, witness_uri)
+        PRIMARY KEY (brief_path, witness_uri)
       );
 
-      CREATE INDEX IF NOT EXISTS idx_edges_witness_uri ON edges(witness_uri, note_path);
-      CREATE INDEX IF NOT EXISTS idx_edges_witness_prefix ON edges(witness_prefix, note_path);
+      CREATE INDEX IF NOT EXISTS idx_edges_witness_uri ON edges(witness_uri, brief_path);
+      CREATE INDEX IF NOT EXISTS idx_edges_witness_prefix ON edges(witness_prefix, brief_path);
 
       CREATE TABLE IF NOT EXISTS witnesses (
         uri TEXT PRIMARY KEY,
@@ -176,8 +184,8 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
       CREATE TABLE IF NOT EXISTS checks (
         id TEXT PRIMARY KEY,
-        note_path TEXT NOT NULL,
-        note_sha256 TEXT NOT NULL,
+        brief_path TEXT NOT NULL,
+        brief_sha256 TEXT NOT NULL,
         verdict TEXT NOT NULL,
         verified_claims INTEGER NOT NULL,
         total_claims INTEGER NOT NULL,
@@ -188,7 +196,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
         checked_at INTEGER NOT NULL
       );
 
-      CREATE INDEX IF NOT EXISTS idx_checks_note_time ON checks(note_path, checked_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_checks_brief_time ON checks(brief_path, checked_at DESC);
 
       CREATE TABLE IF NOT EXISTS oracle_cache (
         digest TEXT NOT NULL,
@@ -200,7 +208,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
       CREATE TABLE IF NOT EXISTS search_docs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        note_path TEXT NOT NULL,
+        brief_path TEXT NOT NULL,
         namespace TEXT NOT NULL DEFAULT '',
         kind TEXT NOT NULL,
         text TEXT NOT NULL,
@@ -209,11 +217,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
         checked_at INTEGER NOT NULL
       );
 
-      CREATE INDEX IF NOT EXISTS idx_search_docs_note ON search_docs(note_path);
+      CREATE INDEX IF NOT EXISTS idx_search_docs_brief ON search_docs(brief_path);
 
       CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
         text,
-        note_path,
+        brief_path,
         namespace,
         cites_text,
         content='search_docs',
@@ -222,39 +230,39 @@ export class GroundedDomainDO extends DurableObject<Env> {
       );
 
       CREATE TRIGGER IF NOT EXISTS search_docs_ai AFTER INSERT ON search_docs BEGIN
-        INSERT INTO search_fts(rowid, text, note_path, namespace, cites_text)
-        VALUES (new.id, new.text, new.note_path, new.namespace, new.cites_text);
+        INSERT INTO search_fts(rowid, text, brief_path, namespace, cites_text)
+        VALUES (new.id, new.text, new.brief_path, new.namespace, new.cites_text);
       END;
 
       CREATE TRIGGER IF NOT EXISTS search_docs_ad AFTER DELETE ON search_docs BEGIN
-        INSERT INTO search_fts(search_fts, rowid, text, note_path, namespace, cites_text)
-        VALUES ('delete', old.id, old.text, old.note_path, old.namespace, old.cites_text);
+        INSERT INTO search_fts(search_fts, rowid, text, brief_path, namespace, cites_text)
+        VALUES ('delete', old.id, old.text, old.brief_path, old.namespace, old.cites_text);
       END;
 
       CREATE TRIGGER IF NOT EXISTS search_docs_au AFTER UPDATE ON search_docs BEGIN
-        INSERT INTO search_fts(search_fts, rowid, text, note_path, namespace, cites_text)
-        VALUES ('delete', old.id, old.text, old.note_path, old.namespace, old.cites_text);
-        INSERT INTO search_fts(rowid, text, note_path, namespace, cites_text)
-        VALUES (new.id, new.text, new.note_path, new.namespace, new.cites_text);
+        INSERT INTO search_fts(search_fts, rowid, text, brief_path, namespace, cites_text)
+        VALUES ('delete', old.id, old.text, old.brief_path, old.namespace, old.cites_text);
+        INSERT INTO search_fts(rowid, text, brief_path, namespace, cites_text)
+        VALUES (new.id, new.text, new.brief_path, new.namespace, new.cites_text);
       END;
     `);
 
     this.backfillSearchIndexIfEmpty();
   }
 
-  private reindexNoteSearch(
-    notePath: string,
+  private reindexBriefSearch(
+    briefPath: string,
     namespace: string | null,
     report: { claims?: ClaimNodeReport[]; assumptions?: string[] },
     checkedAt: number,
   ): void {
-    this.sql.exec("DELETE FROM search_docs WHERE note_path = ?", notePath);
-    const entries = extractSearchEntries(notePath, namespace, report, checkedAt);
+    this.sql.exec("DELETE FROM search_docs WHERE brief_path = ?", briefPath);
+    const entries = extractSearchEntries(briefPath, namespace, report, checkedAt);
     for (const entry of entries) {
       this.sql.exec(
-        `INSERT INTO search_docs (note_path, namespace, kind, text, cites_json, cites_text, checked_at)
+        `INSERT INTO search_docs (brief_path, namespace, kind, text, cites_json, cites_text, checked_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        entry.note_path,
+        entry.brief_path,
         entry.namespace,
         entry.kind,
         entry.text,
@@ -266,32 +274,117 @@ export class GroundedDomainDO extends DurableObject<Env> {
   }
 
   private backfillSearchIndexIfEmpty(): void {
-    const existingSearchDocs = Number(
-      this.sql.exec("SELECT COUNT(*) AS n FROM search_docs").one().n ?? 0,
-    );
+    const existingSearchDocs = Number(this.sql.exec("SELECT COUNT(*) AS n FROM search_docs").one().n ?? 0);
     if (existingSearchDocs > 0) return;
 
-    const noteRows = this.sql
-      .exec<{ path: string; namespace: string | null }>("SELECT path, namespace FROM notes")
+    const briefRows = this.sql
+      .exec<{ path: string; namespace: string | null }>("SELECT path, namespace FROM briefs")
       .toArray();
-    for (const note of noteRows) {
-      const latest = this.sql
-        .exec<CheckRow>(
-          "SELECT * FROM checks WHERE note_path = ? ORDER BY checked_at DESC, rowid DESC LIMIT 1",
-          note.path,
-        )
-        .toArray()[0];
+    for (const brief of briefRows) {
+      const latest = this.getLatestCheck(brief.path);
       if (!latest) continue;
       try {
         const report = JSON.parse(latest.report_json) as {
           claims?: ClaimNodeReport[];
           assumptions?: string[];
         };
-        this.reindexNoteSearch(note.path, note.namespace, report, latest.checked_at);
+        this.reindexBriefSearch(brief.path, brief.namespace, report, latest.checked_at);
       } catch {
         // Ignore malformed historical check payloads during backfill.
       }
     }
+  }
+
+  private getLatestCheck(briefPath: string): CheckRow | undefined {
+    return this.sql
+      .exec<CheckRow>(
+        "SELECT * FROM checks WHERE brief_path = ? ORDER BY checked_at DESC, rowid DESC LIMIT 1",
+        briefPath,
+      )
+      .toArray()[0];
+  }
+
+  /**
+   * Load the brief-to-brief adjacency map: `brief_path -> cited_brief_paths[]`.
+   * Only edges whose `witness_uri` matches an existing row in `briefs` are included.
+   */
+  private loadBriefEdgeMap(): Map<string, string[]> {
+    const rows = this.sql
+      .exec<{ brief_path: string; witness_uri: string }>(
+        `SELECT e.brief_path, e.witness_uri
+         FROM edges e
+         INNER JOIN briefs target ON target.path = e.witness_uri`,
+      )
+      .toArray();
+    const map = new Map<string, string[]>();
+    for (const row of rows) {
+      const list = map.get(row.brief_path);
+      if (list) {
+        list.push(row.witness_uri);
+      } else {
+        map.set(row.brief_path, [row.witness_uri]);
+      }
+    }
+    return map;
+  }
+
+  /**
+   * Collect assumptions inherited transitively from upstream cited briefs.
+   */
+  private collectInheritedAssumptions(briefPath: string, briefEdges?: BriefEdgeMap): InheritedAssumption[] {
+    const edgeMap = briefEdges ?? this.loadBriefEdgeMap();
+    const upstreamPaths = collectUpstreamBriefs([briefPath], edgeMap, false);
+    const out: InheritedAssumption[] = [];
+    const seen = new Set<string>();
+
+    for (const upPath of upstreamPaths) {
+      const latest = this.getLatestCheck(upPath);
+      if (!latest) continue;
+      try {
+        const report = JSON.parse(latest.report_json) as {
+          claims?: ClaimNodeReport[];
+          assumptions?: string[];
+        };
+        for (const text of extractReportAssumptions(report)) {
+          const key = `${upPath}\0${text}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            out.push({ text, from_brief: upPath });
+          }
+        }
+      } catch {
+        // Ignore malformed historical report JSON.
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Build the deterministic witness-view Markdown for a brief cited as `(witness "<briefPath>")`.
+   */
+  private buildBriefWitnessView(
+    briefPath: string,
+    briefEdges?: BriefEdgeMap,
+  ): { markdown: string; latestCheckId: string | null } {
+    const latest = this.getLatestCheck(briefPath);
+    let report: { claims?: ClaimNodeReport[]; assumptions?: string[] } | null = null;
+    if (latest) {
+      try {
+        report = JSON.parse(latest.report_json) as {
+          claims?: ClaimNodeReport[];
+          assumptions?: string[];
+        };
+      } catch {
+        report = null;
+      }
+    }
+    const inheritedAssumptions = this.collectInheritedAssumptions(briefPath, briefEdges);
+    const markdown = verbalizeBriefWitness({
+      path: briefPath,
+      report,
+      inheritedAssumptions,
+    });
+    return { markdown, latestCheckId: latest?.id ?? null };
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -302,14 +395,14 @@ export class GroundedDomainDO extends DurableObject<Env> {
       if (request.method === "GET" && path === "/status") {
         return await this.handleStatus(url);
       }
-      if (request.method === "POST" && path === "/notes/commit") {
-        return await this.handleCommitNote(request);
+      if (request.method === "POST" && path === "/briefs/commit") {
+        return await this.handleCommitBrief(request);
       }
-      if (request.method === "POST" && path === "/notes/publish") {
-        return await this.handlePublishNote(request);
+      if (request.method === "POST" && path === "/briefs/publish") {
+        return await this.handlePublishBrief(request);
       }
-      if (request.method === "GET" && path === "/notes") {
-        return await this.handleGetNotes(url);
+      if (request.method === "GET" && path === "/briefs") {
+        return await this.handleGetBriefs(url);
       }
       if ((request.method === "GET" || request.method === "POST") && path === "/about") {
         return await this.handleAbout(request, url);
@@ -318,18 +411,18 @@ export class GroundedDomainDO extends DurableObject<Env> {
         return await this.handleSearch(url);
       }
 
-      if (path.startsWith("/notes/") && path.length > "/notes/".length) {
-        const rawRest = path.slice("/notes/".length);
+      if (path.startsWith("/briefs/") && path.length > "/briefs/".length) {
+        const rawRest = path.slice("/briefs/".length);
         if (request.method === "GET" && rawRest.endsWith("/checks")) {
-          const notePath = normalizeNotePath(decodeUrlNotePath(rawRest.slice(0, -"/checks".length)));
-          return this.handleGetNoteChecks(notePath, url);
+          const briefPath = normalizeBriefPath(decodeUrlBriefPath(rawRest.slice(0, -"/checks".length)));
+          return this.handleGetBriefChecks(briefPath, url);
         }
-        const notePath = normalizeNotePath(decodeUrlNotePath(rawRest));
+        const briefPath = normalizeBriefPath(decodeUrlBriefPath(rawRest));
         if (request.method === "GET") {
-          return await this.handleGetNoteByPath(notePath, url);
+          return await this.handleGetBriefByPath(briefPath, url);
         }
         if (request.method === "DELETE") {
-          return this.handleDeleteNote(notePath);
+          return this.handleDeleteBrief(briefPath);
         }
       }
 
@@ -359,17 +452,14 @@ export class GroundedDomainDO extends DurableObject<Env> {
   }
 
   /**
-   * Enforce compare-and-swap (CAS) semantics on note writes:
-   * - Creating a new note requires `expected_sha256` to be omitted/empty.
-   * - Updating an existing note requires `expected_sha256` to match the current `content_sha256`.
+   * Enforce compare-and-swap (CAS) semantics on brief writes:
+   * - Creating a new brief requires `expected_sha256` to be omitted/empty.
+   * - Updating an existing brief requires `expected_sha256` to match the current `content_sha256`.
    * Returns HTTP 409 Conflict with `actual_sha256` on mismatch.
    */
-  private checkCas(
-    notePath: string,
-    expectedSha256: string | null | undefined,
-  ): Response | null {
+  private checkCas(briefPath: string, expectedSha256: string | null | undefined): Response | null {
     const existing = this.sql
-      .exec<{ content_sha256: string }>("SELECT content_sha256 FROM notes WHERE path = ?", notePath)
+      .exec<{ content_sha256: string }>("SELECT content_sha256 FROM briefs WHERE path = ?", briefPath)
       .toArray()[0];
     const expected = typeof expectedSha256 === "string" ? expectedSha256.trim() : "";
 
@@ -377,8 +467,8 @@ export class GroundedDomainDO extends DurableObject<Env> {
       if (expected) {
         return Response.json(
           {
-            error: `conflict: note "${notePath}" does not exist`,
-            path: notePath,
+            error: `conflict: brief "${briefPath}" does not exist`,
+            path: briefPath,
             expected_sha256: expected,
             actual_sha256: null,
           },
@@ -391,8 +481,8 @@ export class GroundedDomainDO extends DurableObject<Env> {
     if (!expected) {
       return Response.json(
         {
-          error: `conflict: note "${notePath}" already exists; pass expected_sha256 (from get_note) to update`,
-          path: notePath,
+          error: `conflict: brief "${briefPath}" already exists; pass expected_sha256 (from get_brief) to update`,
+          path: briefPath,
           expected_sha256: null,
           actual_sha256: existing.content_sha256,
         },
@@ -403,8 +493,8 @@ export class GroundedDomainDO extends DurableObject<Env> {
     if (expected !== existing.content_sha256) {
       return Response.json(
         {
-          error: `conflict: expected_sha256 does not match current version of note "${notePath}"`,
-          path: notePath,
+          error: `conflict: expected_sha256 does not match current version of brief "${briefPath}"`,
+          path: briefPath,
           expected_sha256: expected,
           actual_sha256: existing.content_sha256,
         },
@@ -416,81 +506,100 @@ export class GroundedDomainDO extends DurableObject<Env> {
   }
 
   /**
-   * Cheaply mark every note citing `witnessUri` as dirty (and bump `dirty_gen` so
-   * any in-flight repair for an older generation cannot clear the new dirty mark).
+   * Cheaply mark every brief transitively citing `targetUri` (either a raw witness
+   * URI or another brief path) as dirty and bump `dirty_gen`.
    */
-  private dirtyNotesForWitness(witnessUri: string): string[] {
-    const affected = this.sql
-      .exec<{ note_path: string }>(
-        "SELECT DISTINCT note_path FROM edges WHERE witness_uri = ?",
-        witnessUri,
-      )
-      .toArray()
-      .map((r) => r.note_path);
+  private dirtyTransitiveBriefsForTarget(targetUri: string, excludeBriefPath?: string): string[] {
+    const directCitersOf = (uri: string): string[] =>
+      this.sql
+        .exec<{ brief_path: string }>("SELECT DISTINCT brief_path FROM edges WHERE witness_uri = ?", uri)
+        .toArray()
+        .map((r) => r.brief_path);
+
+    const affected = collectDownstreamBriefs(targetUri, directCitersOf).filter(
+      (p) => !excludeBriefPath || p !== excludeBriefPath,
+    );
     if (affected.length === 0) return [];
+    const placeholders = affected.map(() => "?").join(", ");
     this.sql.exec(
-      `UPDATE notes
+      `UPDATE briefs
        SET dirty = 1, dirty_gen = dirty_gen + 1
-       WHERE path IN (SELECT note_path FROM edges WHERE witness_uri = ?)`,
-      witnessUri,
+       WHERE path IN (${placeholders})`,
+      ...affected,
     );
     return affected;
   }
 
   /**
-   * Cheaply mark downstream notes that `:require` other namespaces as dirty
-   * whenever a namespaced note is created, updated with changed content, or deleted.
+   * Cheaply mark downstream briefs that `:require` other namespaces as dirty
+   * whenever a namespaced brief is created, updated with changed content, or deleted.
    */
-  private dirtyDependentNotes(excludeNotePath?: string): string[] {
-    const affected = excludeNotePath
+  private dirtyDependentBriefs(excludeBriefPath?: string): string[] {
+    const affected = excludeBriefPath
       ? this.sql
           .exec<{ path: string }>(
-            "SELECT path FROM notes WHERE has_requires = 1 AND path != ?",
-            excludeNotePath,
+            "SELECT path FROM briefs WHERE has_requires = 1 AND path != ?",
+            excludeBriefPath,
           )
           .toArray()
           .map((r) => r.path)
       : this.sql
-          .exec<{ path: string }>("SELECT path FROM notes WHERE has_requires = 1")
+          .exec<{ path: string }>("SELECT path FROM briefs WHERE has_requires = 1")
           .toArray()
           .map((r) => r.path);
     if (affected.length === 0) return [];
-    if (excludeNotePath) {
+    if (excludeBriefPath) {
       this.sql.exec(
-        "UPDATE notes SET dirty = 1, dirty_gen = dirty_gen + 1 WHERE has_requires = 1 AND path != ?",
-        excludeNotePath,
+        "UPDATE briefs SET dirty = 1, dirty_gen = dirty_gen + 1 WHERE has_requires = 1 AND path != ?",
+        excludeBriefPath,
       );
     } else {
-      this.sql.exec("UPDATE notes SET dirty = 1, dirty_gen = dirty_gen + 1 WHERE has_requires = 1");
+      this.sql.exec("UPDATE briefs SET dirty = 1, dirty_gen = dirty_gen + 1 WHERE has_requires = 1");
     }
     return affected;
   }
 
   /**
-   * Guarantee that every note in `notePaths` is freshly verified before returning a read.
-   * Uses per-note single-flight coalescing (`inflightRepairs`) keyed by `(note_path, dirty_gen)`
-   * so bursts of concurrent readers trigger only one batched verification pass.
+   * Guarantee that every brief in `briefPaths` (and every upstream brief it
+   * transitively cites as a witness) is freshly verified in topological order
+   * before returning a read. Uses per-brief single-flight coalescing
+   * (`inflightRepairs`) keyed by `(brief_path, dirty_gen)`.
    */
-  private async ensureFresh(notePaths: string[], model?: string): Promise<void> {
-    if (notePaths.length === 0) return;
-    const uniquePaths = [...new Set(notePaths)];
+  private async ensureFresh(briefPaths: string[], model?: string): Promise<void> {
+    if (briefPaths.length === 0) return;
     const modelId = model ?? WORKERS_AI_JEV_MODEL;
 
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const placeholders = uniquePaths.map(() => "?").join(", ");
+    const initialClosure = collectUpstreamBriefs([...new Set(briefPaths)], this.loadBriefEdgeMap(), true);
+    const maxAttempts = Math.max(10, initialClosure.length + 5);
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const briefEdgeMap = this.loadBriefEdgeMap();
+      const closure = collectUpstreamBriefs([...new Set(briefPaths)], briefEdgeMap, true);
+      if (closure.length === 0) return;
+
+      const placeholders = closure.map(() => "?").join(", ");
       const dirtyRows = this.sql
         .exec<{ path: string; dirty_gen: number }>(
-          `SELECT path, dirty_gen FROM notes WHERE path IN (${placeholders}) AND dirty = 1`,
-          ...uniquePaths,
+          `SELECT path, dirty_gen FROM briefs WHERE path IN (${placeholders}) AND dirty = 1`,
+          ...closure,
         )
         .toArray();
 
       if (dirtyRows.length === 0) return;
 
+      // Only repair dirty briefs whose upstream cited briefs are already clean.
+      const readyPaths = new Set(
+        selectReadyDirtyBriefs(
+          dirtyRows.map((r) => r.path),
+          briefEdgeMap,
+        ),
+      );
+      const readyRows = dirtyRows.filter((r) => readyPaths.has(r.path));
+
       const toAwait = new Set<Promise<void>>();
       const toStart: Array<{ path: string; gen: number }> = [];
 
-      for (const row of dirtyRows) {
+      for (const row of readyRows) {
         const existing = this.inflightRepairs.get(row.path);
         if (existing && existing.gen === row.dirty_gen) {
           toAwait.add(existing.promise);
@@ -520,9 +629,10 @@ export class GroundedDomainDO extends DurableObject<Env> {
   }
 
   /**
-   * Run one shared batched `WasmCheckSession` over `targets`, persisting newly
-   * resolved `oracle_cache` entries and clearing `dirty` only when `dirty_gen`
-   * has not advanced during the async verification pass.
+   * Run one shared batched `WasmCheckSession` over `targets` (all of whose
+   * upstream cited briefs are already clean), persisting newly resolved
+   * `oracle_cache` entries and clearing `dirty` only when `dirty_gen` has not
+   * advanced during the async verification pass.
    */
   private async repairDirtyBatch(
     targets: Array<{ path: string; gen: number }>,
@@ -531,49 +641,59 @@ export class GroundedDomainDO extends DurableObject<Env> {
     const targetPaths = targets.map((t) => t.path);
     const targetGen = new Map(targets.map((t) => [t.path, t.gen]));
     const placeholders = targetPaths.map(() => "?").join(", ");
-    const notes = this.sql
-      .exec<NoteRow>(`SELECT * FROM notes WHERE path IN (${placeholders})`, ...targetPaths)
+    const briefs = this.sql
+      .exec<BriefRow>(`SELECT * FROM briefs WHERE path IN (${placeholders})`, ...targetPaths)
       .toArray();
-    if (notes.length === 0) return;
+    if (briefs.length === 0) return;
 
-    const noteShaByPath = new Map(notes.map((n) => [n.path, n.content_sha256]));
+    const briefShaByPath = new Map(briefs.map((b) => [b.path, b.content_sha256]));
     const started = Date.now();
     const session = new WasmCheckSession();
     try {
       const namespaces = await this.loadAllNamespaces();
       for (const ns of namespaces) {
-        session.addNamespace(ns.path, ns.source, ns.is_markdown);
+        session.addNamespace(ns.path, ns.source, false);
       }
 
-      const activePaths = notes.map((n) => n.path);
+      const activePaths = briefs.map((b) => b.path);
       const activePlaceholders = activePaths.map(() => "?").join(", ");
       const edgeRows = this.sql
         .exec<{ witness_uri: string }>(
-          `SELECT DISTINCT witness_uri FROM edges WHERE note_path IN (${activePlaceholders})`,
+          `SELECT DISTINCT witness_uri FROM edges WHERE brief_path IN (${activePlaceholders})`,
           ...activePaths,
         )
         .toArray();
 
+      const briefEdgeMap = this.loadBriefEdgeMap();
       for (const { witness_uri } of edgeRows) {
         const w = this.sql
           .exec<WitnessRow>("SELECT * FROM witnesses WHERE uri = ?", witness_uri)
           .toArray()[0];
-        if (!w) continue;
-        const obj = await this.env.BLOBS.get(w.r2_key);
-        if (!obj) continue;
-        session.addWitness(witness_uri, new Uint8Array(await obj.arrayBuffer()));
+        if (w) {
+          const obj = await this.env.BLOBS.get(w.r2_key);
+          if (!obj) continue;
+          session.addWitness(witness_uri, new Uint8Array(await obj.arrayBuffer()));
+          continue;
+        }
+        const upstreamBrief = this.sql
+          .exec<{ path: string }>("SELECT path FROM briefs WHERE path = ?", witness_uri)
+          .toArray()[0];
+        if (upstreamBrief) {
+          const { markdown } = this.buildBriefWitnessView(upstreamBrief.path, briefEdgeMap);
+          session.addWitnessText(witness_uri, markdown);
+        }
       }
 
-      for (const note of notes) {
-        const obj = await this.env.BLOBS.get(note.r2_key);
+      for (const brief of briefs) {
+        const obj = await this.env.BLOBS.get(brief.r2_key);
         if (!obj) {
-          throw new Error(`missing R2 blob ${note.r2_key} for note ${note.path}`);
+          throw new Error(`missing R2 blob ${brief.r2_key} for brief ${brief.path}`);
         }
         session.submitBrief({
-          id: note.path,
-          path: note.path,
+          id: brief.path,
+          path: brief.path,
           source: await obj.text(),
-          isMarkdown: note.is_markdown === 1,
+          isMarkdown: false,
         });
       }
 
@@ -628,41 +748,37 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
       const settled = session.settle(Date.now() - started);
 
-      for (const brief of settled.briefs) {
-        const notePath = brief.id;
-        const expectedGen = targetGen.get(notePath);
+      for (const settledBrief of settled.briefs) {
+        const briefPath = settledBrief.id;
+        const expectedGen = targetGen.get(briefPath);
         const cur = this.sql
           .exec<{ dirty_gen: number; namespace: string | null }>(
-            "SELECT dirty_gen, namespace FROM notes WHERE path = ?",
-            notePath,
+            "SELECT dirty_gen, namespace FROM briefs WHERE path = ?",
+            briefPath,
           )
           .toArray()[0];
-        // Only record check and clear dirty if the note still exists at the same generation.
+        // Only record check and clear dirty if the brief still exists at the same generation.
         if (!cur || expectedGen === undefined || cur.dirty_gen !== expectedGen) {
           continue;
         }
-        const verifiedClaims = brief.report.claims.filter((c) => c.value === "true").length;
+        const verifiedClaims = settledBrief.report.claims.filter((c) => c.value === "true").length;
         this.sql.exec(
-          `INSERT INTO checks (id, note_path, note_sha256, verdict, verified_claims, total_claims, report_json, input_tokens, requests, duration_ms, checked_at)
+          `INSERT INTO checks (id, brief_path, brief_sha256, verdict, verified_claims, total_claims, report_json, input_tokens, requests, duration_ms, checked_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           crypto.randomUUID(),
-          notePath,
-          noteShaByPath.get(notePath) ?? "",
-          brief.report.verdict,
+          briefPath,
+          briefShaByPath.get(briefPath) ?? "",
+          settledBrief.report.verdict,
           verifiedClaims,
-          brief.report.claims.length,
-          JSON.stringify(brief.report),
+          settledBrief.report.claims.length,
+          JSON.stringify(settledBrief.report),
           settled.usage.input_tokens,
           settled.usage.requests,
-          brief.report.duration_ms,
+          settledBrief.report.duration_ms,
           now,
         );
-        this.reindexNoteSearch(notePath, cur.namespace, brief.report, now);
-        this.sql.exec(
-          "UPDATE notes SET dirty = 0 WHERE path = ? AND dirty_gen = ?",
-          notePath,
-          expectedGen,
-        );
+        this.reindexBriefSearch(briefPath, cur.namespace, settledBrief.report, now);
+        this.sql.exec("UPDATE briefs SET dirty = 0 WHERE path = ? AND dirty_gen = ?", briefPath, expectedGen);
       }
     } finally {
       session.free();
@@ -672,7 +788,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
   private async handleStatus(url: URL): Promise<Response> {
     if (url.searchParams.get("repair") !== "false") {
       const dirtyPaths = this.sql
-        .exec<{ path: string }>("SELECT path FROM notes WHERE dirty = 1")
+        .exec<{ path: string }>("SELECT path FROM briefs WHERE dirty = 1")
         .toArray()
         .map((r) => r.path);
       await this.ensureFresh(dirtyPaths);
@@ -683,28 +799,26 @@ export class GroundedDomainDO extends DurableObject<Env> {
       return Number(row.n ?? 0);
     };
 
-    const dirtyCount = Number(
-      this.sql.exec("SELECT COUNT(*) AS n FROM notes WHERE dirty = 1").one().n ?? 0,
-    );
+    const dirtyCount = Number(this.sql.exec("SELECT COUNT(*) AS n FROM briefs WHERE dirty = 1").one().n ?? 0);
 
     const verdictRows = this.sql
       .exec<{ verdict: string; n: number }>(`
         SELECT
           CASE
-            WHEN n.dirty = 1 THEN 'dirty'
+            WHEN b.dirty = 1 THEN 'dirty'
             ELSE COALESCE(latest.verdict, 'unchecked')
           END AS verdict,
           COUNT(*) AS n
-        FROM notes n
+        FROM briefs b
         LEFT JOIN (
-          SELECT note_path, verdict
+          SELECT brief_path, verdict
           FROM (
-            SELECT note_path, verdict,
-                   ROW_NUMBER() OVER (PARTITION BY note_path ORDER BY checked_at DESC, rowid DESC) AS rn
+            SELECT brief_path, verdict,
+                   ROW_NUMBER() OVER (PARTITION BY brief_path ORDER BY checked_at DESC, rowid DESC) AS rn
             FROM checks
           )
           WHERE rn = 1
-        ) latest ON latest.note_path = n.path
+        ) latest ON latest.brief_path = b.path
         GROUP BY 1
       `)
       .toArray();
@@ -728,12 +842,12 @@ export class GroundedDomainDO extends DurableObject<Env> {
         wasm_default_model: wasmInfo.default_model,
       },
       counts: {
-        notes: count("notes"),
+        briefs: count("briefs"),
         edges: count("edges"),
         witnesses: count("witnesses"),
         checks: count("checks"),
         oracle_cache: count("oracle_cache"),
-        dirty_notes: dirtyCount,
+        dirty_briefs: dirtyCount,
       },
       verdicts,
     });
@@ -741,14 +855,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
   private async loadAllNamespaces(
     excludePath?: string,
-  ): Promise<Array<{ path: string; source: string; is_markdown: boolean; content_sha256: string }>> {
-    const rows = this.sql
-      .exec<NoteRow>("SELECT * FROM notes WHERE namespace IS NOT NULL")
-      .toArray();
+  ): Promise<Array<{ path: string; source: string; content_sha256: string }>> {
+    const rows = this.sql.exec<BriefRow>("SELECT * FROM briefs WHERE namespace IS NOT NULL").toArray();
     const loaded: Array<{
       path: string;
       source: string;
-      is_markdown: boolean;
       content_sha256: string;
     }> = [];
     for (const row of rows) {
@@ -758,7 +869,6 @@ export class GroundedDomainDO extends DurableObject<Env> {
       loaded.push({
         path: row.path,
         source: await obj.text(),
-        is_markdown: row.is_markdown === 1,
         content_sha256: row.content_sha256,
       });
     }
@@ -766,12 +876,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
   }
 
   /**
-   * Commit a note whose raw brief blob has already been stored content-addressed in R2.
-   * Enforces CAS via `expected_sha256`, marks the committed note `dirty = 1` so its
-   * next read triggers verification, and dirties downstream dependent notes if namespaced.
-   * GroundedDomainDO never accepts raw upload bytes or calls BLOBS.put.
+   * Commit a brief whose raw source blob has already been stored content-addressed in R2.
+   * Enforces CAS via `expected_sha256`, unified path uniqueness against `witnesses`,
+   * acyclicity against `briefs`, and marks downstream citing/dependent briefs dirty.
    */
-  private async handleCommitNote(request: Request): Promise<Response> {
+  private async handleCommitBrief(request: Request): Promise<Response> {
     const body = (await request.json()) as {
       path?: string;
       r2_key?: string;
@@ -780,20 +889,32 @@ export class GroundedDomainDO extends DurableObject<Env> {
       is_markdown?: boolean;
       deduplicated?: boolean;
     };
-    if (!body.path || !body.r2_key || !body.content_sha256) {
+    if (body.is_markdown === true) {
       return Response.json(
-        { error: "`path`, `r2_key`, and `content_sha256` are required" },
+        {
+          error:
+            "Markdown briefs with brief fences are not supported; publish pure .brief source at an extensionless path",
+        },
         { status: 400 },
       );
     }
-    const notePath = normalizeNotePath(body.path);
-    assertContentAddressedKey(
-      body.r2_key,
-      body.content_sha256,
-      request.headers.get("x-tether-space-hash"),
-    );
+    if (!body.path || !body.r2_key || !body.content_sha256) {
+      return Response.json({ error: "`path`, `r2_key`, and `content_sha256` are required" }, { status: 400 });
+    }
+    const briefPath = normalizeBriefPath(body.path);
+    assertContentAddressedKey(body.r2_key, body.content_sha256, request.headers.get("x-tether-hash"));
 
-    const preConflict = this.checkCas(notePath, body.expected_sha256);
+    const witnessCollision = this.sql
+      .exec<{ uri: string }>("SELECT uri FROM witnesses WHERE uri = ?", briefPath)
+      .toArray()[0];
+    if (witnessCollision) {
+      return Response.json(
+        { error: `conflict: path "${briefPath}" is already occupied by a witness` },
+        { status: 409 },
+      );
+    }
+
+    const preConflict = this.checkCas(briefPath, body.expected_sha256);
     if (preConflict) return preConflict;
 
     const obj = await this.env.BLOBS.get(body.r2_key);
@@ -801,83 +922,109 @@ export class GroundedDomainDO extends DurableObject<Env> {
       return Response.json({ error: `blob ${body.r2_key} not found in BLOBS` }, { status: 404 });
     }
     const source = await obj.text();
-    const isMarkdown = body.is_markdown ?? notePath.endsWith(".md");
-    const namespaces = await this.loadAllNamespaces(notePath);
+    const namespaces = await this.loadAllNamespaces(briefPath);
     const inspection = inspectBrief(source, {
-      isMarkdown,
-      path: notePath,
+      isMarkdown: false,
+      path: briefPath,
       namespaces,
     });
 
-    // Atomic CAS re-check after async R2 reads.
-    const commitConflict = this.checkCas(notePath, body.expected_sha256);
+    // Reject cyclic brief-as-witness references.
+    const briefEdgeMap = this.loadBriefEdgeMap();
+    const directBriefTargets = inspection.cited_witnesses.filter(
+      (uri) =>
+        uri === briefPath ||
+        this.sql.exec<{ path: string }>("SELECT path FROM briefs WHERE path = ?", uri).toArray().length > 0,
+    );
+    const cycle = findBriefCycle(briefPath, directBriefTargets, briefEdgeMap);
+    if (cycle) {
+      return Response.json({ error: `cyclic brief citation: ${cycle.join(" -> ")}` }, { status: 400 });
+    }
+
+    // Atomic CAS + collision re-check after async R2 reads.
+    const postWitnessCollision = this.sql
+      .exec<{ uri: string }>("SELECT uri FROM witnesses WHERE uri = ?", briefPath)
+      .toArray()[0];
+    if (postWitnessCollision) {
+      return Response.json(
+        { error: `conflict: path "${briefPath}" is already occupied by a witness` },
+        { status: 409 },
+      );
+    }
+    const commitConflict = this.checkCas(briefPath, body.expected_sha256);
     if (commitConflict) return commitConflict;
 
-    const prevNote = this.sql
+    const prevBrief = this.sql
       .exec<{ namespace: string | null; content_sha256: string }>(
-        "SELECT namespace, content_sha256 FROM notes WHERE path = ?",
-        notePath,
+        "SELECT namespace, content_sha256 FROM briefs WHERE path = ?",
+        briefPath,
       )
       .toArray()[0];
 
     const hasRequires = source.includes(":require") ? 1 : 0;
     const now = Date.now();
     this.sql.exec(
-      `INSERT INTO notes (path, namespace, r2_key, content_sha256, is_markdown, claim_count, dirty, dirty_gen, has_requires, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+      `INSERT INTO briefs (path, namespace, r2_key, content_sha256, claim_count, dirty, dirty_gen, has_requires, updated_at)
+       VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?)
        ON CONFLICT(path) DO UPDATE SET
          namespace = excluded.namespace,
          r2_key = excluded.r2_key,
          content_sha256 = excluded.content_sha256,
-         is_markdown = excluded.is_markdown,
          claim_count = excluded.claim_count,
          dirty = 1,
-         dirty_gen = notes.dirty_gen + 1,
+         dirty_gen = briefs.dirty_gen + 1,
          has_requires = excluded.has_requires,
          updated_at = excluded.updated_at`,
-      notePath,
+      briefPath,
       inspection.namespace,
       body.r2_key,
       body.content_sha256,
-      isMarkdown ? 1 : 0,
       inspection.claim_count,
       hasRequires,
       now,
     );
 
-    this.sql.exec("DELETE FROM edges WHERE note_path = ?", notePath);
+    this.sql.exec("DELETE FROM edges WHERE brief_path = ?", briefPath);
     for (const uri of inspection.cited_witnesses) {
       this.sql.exec(
-        "INSERT OR IGNORE INTO edges (note_path, witness_uri, witness_prefix) VALUES (?, ?, ?)",
-        notePath,
+        "INSERT OR IGNORE INTO edges (brief_path, witness_uri, witness_prefix) VALUES (?, ?, ?)",
+        briefPath,
         uri,
         witnessPrefixOf(uri),
       );
     }
 
-    const nsAffected = Boolean(prevNote?.namespace || inspection.namespace);
-    const contentChanged = !prevNote || prevNote.content_sha256 !== body.content_sha256;
-    const dirtiedNotePaths = nsAffected && contentChanged ? this.dirtyDependentNotes(notePath) : [];
+    const nsAffected = Boolean(prevBrief?.namespace || inspection.namespace);
+    const contentChanged = !prevBrief || prevBrief.content_sha256 !== body.content_sha256;
+    const dirtied = new Set<string>();
+    if (contentChanged) {
+      for (const p of this.dirtyTransitiveBriefsForTarget(briefPath, briefPath)) {
+        dirtied.add(p);
+      }
+      if (nsAffected) {
+        for (const p of this.dirtyDependentBriefs(briefPath)) {
+          dirtied.add(p);
+        }
+      }
+    }
 
     return Response.json({
-      path: notePath,
+      path: briefPath,
       r2_key: body.r2_key,
       content_sha256: body.content_sha256,
       blob_deduplicated: body.deduplicated ?? false,
       dirty: true,
-      dirtied_dependent_note_paths: dirtiedNotePaths,
+      dirtied_dependent_brief_paths: [...dirtied].sort(),
       inspection,
     });
   }
 
   /**
-   * Check-gated publish with enforced CAS (`expected_sha256`):
-   * - Pre-checks CAS before running Jev (HTTP 409 on conflict).
-   * - Verifies the brief stored in R2 before indexing it (HTTP 422 on failed claims).
-   * - Re-checks CAS atomically at SQLite commit so concurrent writers never clobber.
-   * - Marks downstream dependent notes dirty when a namespaced note changes.
+   * Check-gated publish with enforced CAS (`expected_sha256`), unified path
+   * uniqueness, brief-as-witness resolution (auto-repairing dirty upstream
+   * briefs first), cycle rejection, and transitive downstream dirtying.
    */
-  private async handlePublishNote(request: Request): Promise<Response> {
+  private async handlePublishBrief(request: Request): Promise<Response> {
     const body = (await request.json()) as {
       path?: string;
       r2_key?: string;
@@ -887,21 +1034,33 @@ export class GroundedDomainDO extends DurableObject<Env> {
       model?: string;
       deduplicated?: boolean;
     };
-    if (!body.path || !body.r2_key || !body.content_sha256) {
+    if (body.is_markdown === true) {
       return Response.json(
-        { error: "`path`, `r2_key`, and `content_sha256` are required" },
+        {
+          error:
+            "Markdown briefs with brief fences are not supported; publish pure .brief source at an extensionless path",
+        },
         { status: 400 },
       );
     }
-    const notePath = normalizeNotePath(body.path);
-    assertContentAddressedKey(
-      body.r2_key,
-      body.content_sha256,
-      request.headers.get("x-tether-space-hash"),
-    );
+    if (!body.path || !body.r2_key || !body.content_sha256) {
+      return Response.json({ error: "`path`, `r2_key`, and `content_sha256` are required" }, { status: 400 });
+    }
+    const briefPath = normalizeBriefPath(body.path);
+    assertContentAddressedKey(body.r2_key, body.content_sha256, request.headers.get("x-tether-hash"));
+
+    const witnessCollision = this.sql
+      .exec<{ uri: string }>("SELECT uri FROM witnesses WHERE uri = ?", briefPath)
+      .toArray()[0];
+    if (witnessCollision) {
+      return Response.json(
+        { error: `conflict: path "${briefPath}" is already occupied by a witness` },
+        { status: 409 },
+      );
+    }
 
     // Fast-fail on CAS mismatch before burning Workers AI tokens.
-    const preConflict = this.checkCas(notePath, body.expected_sha256);
+    const preConflict = this.checkCas(briefPath, body.expected_sha256);
     if (preConflict) return preConflict;
 
     const obj = await this.env.BLOBS.get(body.r2_key);
@@ -909,39 +1068,75 @@ export class GroundedDomainDO extends DurableObject<Env> {
       return Response.json({ error: `blob ${body.r2_key} not found in BLOBS` }, { status: 404 });
     }
     const source = await obj.text();
-    const isMarkdown = body.is_markdown ?? notePath.endsWith(".md");
     const modelId = body.model ?? WORKERS_AI_JEV_MODEL;
-    const namespaces = await this.loadAllNamespaces(notePath);
+    const namespaces = await this.loadAllNamespaces(briefPath);
     const nsShaSnapshot = new Map(namespaces.map((ns) => [ns.path, ns.content_sha256]));
     const inspection = inspectBrief(source, {
-      isMarkdown,
-      path: notePath,
+      isMarkdown: false,
+      path: briefPath,
       namespaces,
     });
+
+    // Identify cited briefs and reject cycles before running Jev.
+    const citedBriefPaths = inspection.cited_witnesses.filter(
+      (uri) =>
+        uri === briefPath ||
+        this.sql.exec<{ path: string }>("SELECT path FROM briefs WHERE path = ?", uri).toArray().length > 0,
+    );
+    const cycle = findBriefCycle(briefPath, citedBriefPaths, this.loadBriefEdgeMap());
+    if (cycle) {
+      return Response.json({ error: `cyclic brief citation: ${cycle.join(" -> ")}` }, { status: 400 });
+    }
+
+    // Ensure every upstream cited brief is freshly verified before reading its witness view.
+    if (citedBriefPaths.length > 0) {
+      await this.ensureFresh(citedBriefPaths, modelId);
+    }
 
     const started = Date.now();
     const session = new WasmCheckSession();
     try {
       for (const ns of namespaces) {
-        session.addNamespace(ns.path, ns.source, ns.is_markdown);
+        session.addNamespace(ns.path, ns.source, false);
       }
+
       const witnessShaSnapshot = new Map<string, string | null>();
+      const upstreamBriefSnapshot = new Map<
+        string,
+        { sha: string; dirtyGen: number; checkId: string | null }
+      >();
+      const briefEdgeMap = this.loadBriefEdgeMap();
+
       for (const witnessUri of inspection.cited_witnesses) {
-        const w = this.sql
-          .exec<WitnessRow>("SELECT * FROM witnesses WHERE uri = ?", witnessUri)
+        const w = this.sql.exec<WitnessRow>("SELECT * FROM witnesses WHERE uri = ?", witnessUri).toArray()[0];
+        if (w) {
+          witnessShaSnapshot.set(witnessUri, w.content_sha256);
+          const wObj = await this.env.BLOBS.get(w.r2_key);
+          if (!wObj) continue;
+          session.addWitness(witnessUri, new Uint8Array(await wObj.arrayBuffer()));
+          continue;
+        }
+        const upstreamBrief = this.sql
+          .exec<BriefRow>("SELECT * FROM briefs WHERE path = ?", witnessUri)
           .toArray()[0];
-        witnessShaSnapshot.set(witnessUri, w?.content_sha256 ?? null);
-        if (!w) continue;
-        const wObj = await this.env.BLOBS.get(w.r2_key);
-        if (!wObj) continue;
-        session.addWitness(witnessUri, new Uint8Array(await wObj.arrayBuffer()));
+        if (upstreamBrief) {
+          const { markdown, latestCheckId } = this.buildBriefWitnessView(upstreamBrief.path, briefEdgeMap);
+          upstreamBriefSnapshot.set(witnessUri, {
+            sha: upstreamBrief.content_sha256,
+            dirtyGen: upstreamBrief.dirty_gen,
+            checkId: latestCheckId,
+          });
+          session.addWitnessText(witnessUri, markdown);
+          continue;
+        }
+        witnessShaSnapshot.set(witnessUri, null);
       }
 
       session.submitBrief({
-        id: notePath,
-        path: notePath,
+        id: briefPath,
+        path: briefPath,
         source,
-        isMarkdown,
+        isMarkdown: false,
       });
 
       const pending = session.pendingDigests();
@@ -995,14 +1190,14 @@ export class GroundedDomainDO extends DurableObject<Env> {
       }
 
       const settled = session.settle(Date.now() - started);
-      const brief = settled.briefs[0];
-      const report = brief.report;
+      const settledBrief = settled.briefs[0];
+      const report = settledBrief.report;
 
       if (report.verdict !== "true") {
         return Response.json(
           {
             published: false,
-            path: notePath,
+            path: briefPath,
             model: modelId,
             verdict: report.verdict,
             failures: collectClaimFailures(report.claims),
@@ -1014,11 +1209,25 @@ export class GroundedDomainDO extends DurableObject<Env> {
         );
       }
 
-      // Atomic CAS re-check after async verification so concurrent publishers cannot clobber.
-      const commitConflict = this.checkCas(notePath, body.expected_sha256);
+      // Atomic CAS + collision + cycle re-check after async verification.
+      const postWitnessCollision = this.sql
+        .exec<{ uri: string }>("SELECT uri FROM witnesses WHERE uri = ?", briefPath)
+        .toArray()[0];
+      if (postWitnessCollision) {
+        return Response.json(
+          { error: `conflict: path "${briefPath}" is already occupied by a witness` },
+          { status: 409 },
+        );
+      }
+      const commitConflict = this.checkCas(briefPath, body.expected_sha256);
       if (commitConflict) return commitConflict;
 
-      // Detect if any cited witness or linked namespace changed while Jev was in flight.
+      const postCycle = findBriefCycle(briefPath, citedBriefPaths, this.loadBriefEdgeMap());
+      if (postCycle) {
+        return Response.json({ error: `cyclic brief citation: ${postCycle.join(" -> ")}` }, { status: 400 });
+      }
+
+      // Detect if any cited witness, upstream brief, or linked namespace changed while Jev was in flight.
       let inputsMutatedMidFlight = false;
       for (const [uri, snapSha] of witnessShaSnapshot) {
         const cur = this.sql
@@ -1029,11 +1238,31 @@ export class GroundedDomainDO extends DurableObject<Env> {
           break;
         }
       }
+      if (!inputsMutatedMidFlight) {
+        for (const [upPath, snap] of upstreamBriefSnapshot) {
+          const cur = this.sql
+            .exec<{ content_sha256: string; dirty_gen: number }>(
+              "SELECT content_sha256, dirty_gen FROM briefs WHERE path = ?",
+              upPath,
+            )
+            .toArray()[0];
+          const curCheck = this.getLatestCheck(upPath);
+          if (
+            !cur ||
+            cur.content_sha256 !== snap.sha ||
+            cur.dirty_gen !== snap.dirtyGen ||
+            (curCheck?.id ?? null) !== snap.checkId
+          ) {
+            inputsMutatedMidFlight = true;
+            break;
+          }
+        }
+      }
       if (!inputsMutatedMidFlight && source.includes(":require")) {
         const curNsRows = this.sql
           .exec<{ path: string; content_sha256: string }>(
-            "SELECT path, content_sha256 FROM notes WHERE namespace IS NOT NULL AND path != ?",
-            notePath,
+            "SELECT path, content_sha256 FROM briefs WHERE namespace IS NOT NULL AND path != ?",
+            briefPath,
           )
           .toArray();
         if (curNsRows.length !== nsShaSnapshot.size) {
@@ -1048,46 +1277,44 @@ export class GroundedDomainDO extends DurableObject<Env> {
         }
       }
 
-      const prevNote = this.sql
+      const prevBrief = this.sql
         .exec<{ namespace: string | null; content_sha256: string }>(
-          "SELECT namespace, content_sha256 FROM notes WHERE path = ?",
-          notePath,
+          "SELECT namespace, content_sha256 FROM briefs WHERE path = ?",
+          briefPath,
         )
         .toArray()[0];
 
       const hasRequires = source.includes(":require") ? 1 : 0;
       const dirtyFlag = inputsMutatedMidFlight ? 1 : 0;
 
-      // All claims verified — atomically index note, bi-directional edges, and check record.
+      // All claims verified — atomically index brief, bi-directional edges, and check record.
       this.sql.exec(
-        `INSERT INTO notes (path, namespace, r2_key, content_sha256, is_markdown, claim_count, dirty, dirty_gen, has_requires, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+        `INSERT INTO briefs (path, namespace, r2_key, content_sha256, claim_count, dirty, dirty_gen, has_requires, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
          ON CONFLICT(path) DO UPDATE SET
            namespace = excluded.namespace,
            r2_key = excluded.r2_key,
            content_sha256 = excluded.content_sha256,
-           is_markdown = excluded.is_markdown,
            claim_count = excluded.claim_count,
            dirty = excluded.dirty,
-           dirty_gen = notes.dirty_gen + 1,
+           dirty_gen = briefs.dirty_gen + 1,
            has_requires = excluded.has_requires,
            updated_at = excluded.updated_at`,
-        notePath,
+        briefPath,
         inspection.namespace,
         body.r2_key,
         body.content_sha256,
-        isMarkdown ? 1 : 0,
         inspection.claim_count,
         dirtyFlag,
         hasRequires,
         now,
       );
 
-      this.sql.exec("DELETE FROM edges WHERE note_path = ?", notePath);
+      this.sql.exec("DELETE FROM edges WHERE brief_path = ?", briefPath);
       for (const uri of inspection.cited_witnesses) {
         this.sql.exec(
-          "INSERT OR IGNORE INTO edges (note_path, witness_uri, witness_prefix) VALUES (?, ?, ?)",
-          notePath,
+          "INSERT OR IGNORE INTO edges (brief_path, witness_uri, witness_prefix) VALUES (?, ?, ?)",
+          briefPath,
           uri,
           witnessPrefixOf(uri),
         );
@@ -1095,10 +1322,10 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
       const verifiedClaims = report.claims.filter((c) => c.value === "true").length;
       this.sql.exec(
-        `INSERT INTO checks (id, note_path, note_sha256, verdict, verified_claims, total_claims, report_json, input_tokens, requests, duration_ms, checked_at)
+        `INSERT INTO checks (id, brief_path, brief_sha256, verdict, verified_claims, total_claims, report_json, input_tokens, requests, duration_ms, checked_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         crypto.randomUUID(),
-        notePath,
+        briefPath,
         body.content_sha256,
         report.verdict,
         verifiedClaims,
@@ -1109,15 +1336,42 @@ export class GroundedDomainDO extends DurableObject<Env> {
         report.duration_ms,
         now,
       );
-      this.reindexNoteSearch(notePath, inspection.namespace, report, now);
+      this.reindexBriefSearch(briefPath, inspection.namespace, report, now);
 
-      const nsAffected = Boolean(prevNote?.namespace || inspection.namespace);
-      const contentChanged = !prevNote || prevNote.content_sha256 !== body.content_sha256;
-      const dirtiedNotePaths = nsAffected && contentChanged ? this.dirtyDependentNotes(notePath) : [];
+      const nsAffected = Boolean(prevBrief?.namespace || inspection.namespace);
+      const contentChanged = !prevBrief || prevBrief.content_sha256 !== body.content_sha256;
+      const dirtied = new Set<string>();
+      if (contentChanged) {
+        for (const p of this.dirtyTransitiveBriefsForTarget(briefPath, briefPath)) {
+          dirtied.add(p);
+        }
+        if (nsAffected) {
+          for (const p of this.dirtyDependentBriefs(briefPath)) {
+            dirtied.add(p);
+          }
+        }
+      }
+      const dirtiedBriefPaths = [...dirtied].sort();
+
+      const inheritedAssumptions = this.collectInheritedAssumptions(briefPath);
+      const citingBriefs = this.sql
+        .exec<{ brief_path: string }>(
+          "SELECT brief_path FROM edges WHERE witness_uri = ? ORDER BY brief_path ASC",
+          briefPath,
+        )
+        .toArray()
+        .map((r) => r.brief_path);
+      const markdown = verbalizeBriefReader({
+        path: briefPath,
+        verdict: report.verdict,
+        report,
+        inheritedAssumptions,
+        citingBriefs,
+      });
 
       return Response.json({
         published: true,
-        path: notePath,
+        path: briefPath,
         r2_key: body.r2_key,
         content_sha256: body.content_sha256,
         blob_deduplicated: body.deduplicated ?? false,
@@ -1126,9 +1380,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
         verdict: report.verdict,
         verified_claims: verifiedClaims,
         assumptions: report.assumptions,
+        inherited_assumptions: inheritedAssumptions,
+        markdown,
         cache_hits: cacheHits,
         batches_run: batches.length,
-        ...(dirtiedNotePaths.length > 0 ? { dirtied_dependent_note_paths: dirtiedNotePaths } : {}),
+        ...(dirtiedBriefPaths.length > 0 ? { dirtied_dependent_brief_paths: dirtiedBriefPaths } : {}),
         report,
       });
     } finally {
@@ -1138,10 +1394,8 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
   /**
    * Return only currently-verified claims and explicit (assume ...) statements
-   * about one or more witness URIs and/or path prefixes (plus drifted/unchecked
-   * note paths separately). Supports both `GET /about` (single or repeated `uri`
-   * / `prefix` query params) and `POST /about` (`{ uri?, prefix?, uris?, prefixes? }`).
-   * Always repairs any dirty matching notes via single-flight `ensureFresh` first.
+   * about one or more witness URIs (including brief paths) and/or path prefixes
+   * (plus drifted/unchecked brief paths separately).
    */
   private async handleAbout(request: Request, url: URL): Promise<Response> {
     const uriList: string[] = [];
@@ -1179,9 +1433,9 @@ export class GroundedDomainDO extends DurableObject<Env> {
     const prefixes = [...new Set(prefixList)];
     const hasFilter = uris.length > 0 || prefixes.length > 0;
 
-    const loadMatchingNotes = (): NoteRow[] => {
+    const loadMatchingBriefs = (): BriefRow[] => {
       if (!hasFilter) {
-        return this.sql.exec<NoteRow>("SELECT * FROM notes ORDER BY path ASC").toArray();
+        return this.sql.exec<BriefRow>("SELECT * FROM briefs ORDER BY path ASC").toArray();
       }
       const clauses: string[] = [];
       const params: unknown[] = [];
@@ -1194,51 +1448,47 @@ export class GroundedDomainDO extends DurableObject<Env> {
         params.push(`${p}%`, `${p}%`);
       }
       return this.sql
-        .exec<NoteRow>(
-          `SELECT DISTINCT n.* FROM notes n
-           INNER JOIN edges e ON e.note_path = n.path
+        .exec<BriefRow>(
+          `SELECT DISTINCT b.* FROM briefs b
+           INNER JOIN edges e ON e.brief_path = b.path
            WHERE ${clauses.join(" OR ")}
-           ORDER BY n.path ASC`,
+           ORDER BY b.path ASC`,
           ...params,
         )
         .toArray();
     };
 
-    let notes = loadMatchingNotes();
-    await this.ensureFresh(notes.map((n) => n.path));
-    notes = loadMatchingNotes();
+    let briefs = loadMatchingBriefs();
+    await this.ensureFresh(briefs.map((b) => b.path));
+    briefs = loadMatchingBriefs();
 
+    const briefEdgeMap = this.loadBriefEdgeMap();
     const uriSet = new Set(uris);
     const matchedUriSet = new Set<string>();
     const verifiedClaims: Array<{
-      note_path: string;
+      brief_path: string;
       namespace: string | null;
       text: string;
       cites: string[];
       oracle?: ClaimNodeReport["oracle"];
       checked_at: number;
     }> = [];
-    const assumptions: Array<{ note_path: string; text: string }> = [];
+    const assumptions: Array<{ brief_path: string; text: string; from_brief?: string }> = [];
     const seenAssumptions = new Set<string>();
-    const driftedNotes: Array<{ path: string; verdict: string; checked_at: number }> = [];
-    const uncheckedNotePaths: string[] = [];
+    const driftedBriefs: Array<{ path: string; verdict: string; checked_at: number }> = [];
+    const uncheckedBriefPaths: string[] = [];
 
-    for (const note of notes) {
-      const latest = this.sql
-        .exec<CheckRow>(
-          "SELECT * FROM checks WHERE note_path = ? ORDER BY checked_at DESC, rowid DESC LIMIT 1",
-          note.path,
-        )
-        .toArray()[0];
+    for (const brief of briefs) {
+      const latest = this.getLatestCheck(brief.path);
 
       if (!latest) {
-        uncheckedNotePaths.push(note.path);
+        uncheckedBriefPaths.push(brief.path);
         continue;
       }
 
       if (latest.verdict !== "true") {
-        driftedNotes.push({
-          path: note.path,
+        driftedBriefs.push({
+          path: brief.path,
           verdict: latest.verdict,
           checked_at: latest.checked_at,
         });
@@ -1248,11 +1498,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
         claims?: ClaimNodeReport[];
         assumptions?: string[];
       };
+      const extracted = extractReportStatements(report);
 
       let contributed = 0;
-      for (const claim of report.claims ?? []) {
-        if (claim.value !== "true" || claim.assumed) continue;
-        const cites = claim.cites ?? [];
+      for (const stmt of extracted.verified) {
+        const cites = stmt.cites;
         const matchedByUri = cites.filter((c) => uriSet.has(c));
         const matchedByPrefix =
           prefixes.length > 0 && cites.some((c) => prefixes.some((p) => c.startsWith(p)));
@@ -1260,22 +1510,33 @@ export class GroundedDomainDO extends DurableObject<Env> {
         if (matchesScope) {
           for (const u of matchedByUri) matchedUriSet.add(u);
           verifiedClaims.push({
-            note_path: note.path,
-            namespace: note.namespace,
-            text: claim.text,
+            brief_path: brief.path,
+            namespace: brief.namespace,
+            text: stmt.text,
             cites,
-            ...(claim.oracle ? { oracle: claim.oracle } : {}),
+            ...(stmt.oracle ? { oracle: stmt.oracle } : {}),
             checked_at: latest.checked_at,
           });
           contributed += 1;
         }
       }
       if (contributed > 0) {
-        for (const text of report.assumptions ?? []) {
-          const key = `${note.path}\0${text}`;
+        for (const text of extracted.assumptions) {
+          const key = `${brief.path}\0\0${text}`;
           if (!seenAssumptions.has(key)) {
             seenAssumptions.add(key);
-            assumptions.push({ note_path: note.path, text });
+            assumptions.push({ brief_path: brief.path, text });
+          }
+        }
+        for (const inh of this.collectInheritedAssumptions(brief.path, briefEdgeMap)) {
+          const key = `${brief.path}\0${inh.from_brief}\0${inh.text}`;
+          if (!seenAssumptions.has(key)) {
+            seenAssumptions.add(key);
+            assumptions.push({
+              brief_path: brief.path,
+              text: inh.text,
+              from_brief: inh.from_brief,
+            });
           }
         }
       }
@@ -1289,16 +1550,14 @@ export class GroundedDomainDO extends DurableObject<Env> {
       ...(uris.length > 0 ? { matched_uris: [...matchedUriSet].sort() } : {}),
       claims: verifiedClaims,
       assumptions,
-      drifted_notes: driftedNotes,
-      unchecked_note_paths: uncheckedNotePaths,
+      drifted_briefs: driftedBriefs,
+      unchecked_brief_paths: uncheckedBriefPaths,
     });
   }
 
   /**
    * Native DO SQLite FTS5 BM25 search over live-verified claims, explicit
-   * assumptions, note paths, namespaces, and cited witness URIs.
-   * Keeps raw witness blobs completely out of DO SQLite while running
-   * `ensureFresh` on dirty notes in scope before querying.
+   * assumptions, brief paths, namespaces, and cited witness URIs.
    */
   private async handleSearch(url: URL): Promise<Response> {
     const rawQuery = (url.searchParams.get("q") ?? url.searchParams.get("query") ?? "").trim();
@@ -1323,11 +1582,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
       const dirtyRows = pathPrefix
         ? this.sql
             .exec<{ path: string }>(
-              "SELECT path FROM notes WHERE dirty = 1 AND path LIKE ?",
+              "SELECT path FROM briefs WHERE dirty = 1 AND path LIKE ?",
               `${pathPrefix}%`,
             )
             .toArray()
-        : this.sql.exec<{ path: string }>("SELECT path FROM notes WHERE dirty = 1").toArray();
+        : this.sql.exec<{ path: string }>("SELECT path FROM briefs WHERE dirty = 1").toArray();
       if (dirtyRows.length > 0) {
         await this.ensureFresh(dirtyRows.map((r) => r.path));
       }
@@ -1340,14 +1599,14 @@ export class GroundedDomainDO extends DurableObject<Env> {
       params.push(kindFilter);
     }
     if (pathPrefix) {
-      whereClauses.push("d.note_path LIKE ?");
+      whereClauses.push("d.brief_path LIKE ?");
       params.push(`${pathPrefix}%`);
     }
     params.push(limit);
 
     const rows = this.sql
       .exec<{
-        note_path: string;
+        brief_path: string;
         namespace: string;
         kind: "claim" | "assumption";
         text: string;
@@ -1356,7 +1615,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
         rank: number;
       }>(
         `SELECT
-           d.note_path,
+           d.brief_path,
            d.namespace,
            d.kind,
            d.text,
@@ -1374,7 +1633,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
     const hits = rows.map((row) => ({
       kind: row.kind,
-      note_path: row.note_path,
+      brief_path: row.brief_path,
       namespace: row.namespace || null,
       text: row.text,
       cites: JSON.parse(row.cites_json) as string[],
@@ -1382,21 +1641,21 @@ export class GroundedDomainDO extends DurableObject<Env> {
       checked_at: row.checked_at,
     }));
 
-    const driftedNotes = this.sql
+    const driftedBriefs = this.sql
       .exec<{ path: string; verdict: string; checked_at: number }>(
-        `SELECT n.path, latest.verdict, latest.checked_at
-         FROM notes n
+        `SELECT b.path, latest.verdict, latest.checked_at
+         FROM briefs b
          INNER JOIN (
-           SELECT note_path, verdict, checked_at
+           SELECT brief_path, verdict, checked_at
            FROM (
-             SELECT note_path, verdict, checked_at,
-                    ROW_NUMBER() OVER (PARTITION BY note_path ORDER BY checked_at DESC, rowid DESC) AS rn
+             SELECT brief_path, verdict, checked_at,
+                    ROW_NUMBER() OVER (PARTITION BY brief_path ORDER BY checked_at DESC, rowid DESC) AS rn
              FROM checks
            )
            WHERE rn = 1
-         ) latest ON latest.note_path = n.path
-         WHERE latest.verdict != 'true'${pathPrefix ? " AND n.path LIKE ?" : ""}
-         ORDER BY n.path ASC`,
+         ) latest ON latest.brief_path = b.path
+         WHERE latest.verdict != 'true'${pathPrefix ? " AND b.path LIKE ?" : ""}
+         ORDER BY b.path ASC`,
         ...(pathPrefix ? [`${pathPrefix}%`] : []),
       )
       .toArray();
@@ -1408,29 +1667,29 @@ export class GroundedDomainDO extends DurableObject<Env> {
       ...(pathPrefix ? { path_prefix: pathPrefix } : {}),
       total_hits: hits.length,
       hits,
-      drifted_notes: driftedNotes,
+      drifted_briefs: driftedBriefs,
     });
   }
 
   /**
-   * List notes with live verdict/drift status, supporting both:
+   * List briefs with live verdict/drift status, supporting both:
    * - S3/R2-style directory browsing (`path_prefix`, `recursive=true|false`, returning `directories`)
-   * - Bi-directional witness reverse lookup (`witness_uri`/`uri`, `witness_prefix`/`prefix`)
+   * - Bi-directional witness/brief reverse lookup (`witness_uri`/`uri`, `witness_prefix`/`prefix`)
    */
-  private async handleGetNotes(url: URL): Promise<Response> {
+  private async handleGetBriefs(url: URL): Promise<Response> {
     const witnessUri = url.searchParams.get("witness_uri") ?? url.searchParams.get("uri");
     const witnessPrefix = url.searchParams.get("witness_prefix") ?? url.searchParams.get("prefix");
     const pathPrefix = normalizeDirPrefix(url.searchParams.get("path_prefix"));
     const recursive = url.searchParams.get("recursive") !== "false";
 
-    const loadRows = (): NoteRow[] => {
+    const loadRows = (): BriefRow[] => {
       if (witnessUri) {
         return this.sql
-          .exec<NoteRow>(
-            `SELECT n.* FROM notes n
-             INNER JOIN edges e ON e.note_path = n.path
+          .exec<BriefRow>(
+            `SELECT b.* FROM briefs b
+             INNER JOIN edges e ON e.brief_path = b.path
              WHERE e.witness_uri = ?
-             ORDER BY n.path ASC`,
+             ORDER BY b.path ASC`,
             witnessUri,
           )
           .toArray();
@@ -1438,11 +1697,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
       if (witnessPrefix) {
         const likePattern = `${witnessPrefix}%`;
         return this.sql
-          .exec<NoteRow>(
-            `SELECT DISTINCT n.* FROM notes n
-             INNER JOIN edges e ON e.note_path = n.path
+          .exec<BriefRow>(
+            `SELECT DISTINCT b.* FROM briefs b
+             INNER JOIN edges e ON e.brief_path = b.path
              WHERE e.witness_uri LIKE ? OR e.witness_prefix LIKE ?
-             ORDER BY n.path ASC`,
+             ORDER BY b.path ASC`,
             likePattern,
             likePattern,
           )
@@ -1450,21 +1709,16 @@ export class GroundedDomainDO extends DurableObject<Env> {
       }
       if (pathPrefix) {
         return this.sql
-          .exec<NoteRow>(
-            "SELECT * FROM notes WHERE path LIKE ? ORDER BY path ASC",
-            `${pathPrefix}%`,
-          )
+          .exec<BriefRow>("SELECT * FROM briefs WHERE path LIKE ? ORDER BY path ASC", `${pathPrefix}%`)
           .toArray();
       }
-      return this.sql.exec<NoteRow>("SELECT * FROM notes ORDER BY path ASC").toArray();
+      return this.sql.exec<BriefRow>("SELECT * FROM briefs ORDER BY path ASC").toArray();
     };
 
-    const filterAndCollectDirs = (allRows: NoteRow[]) => {
-      const scoped = pathPrefix
-        ? allRows.filter((r) => r.path.startsWith(pathPrefix))
-        : allRows;
+    const filterAndCollectDirs = (allRows: BriefRow[]) => {
+      const scoped = pathPrefix ? allRows.filter((r) => r.path.startsWith(pathPrefix)) : allRows;
       const dirSet = new Set<string>();
-      const visible: NoteRow[] = [];
+      const visible: BriefRow[] = [];
       for (const row of scoped) {
         const rel = pathPrefix ? row.path.slice(pathPrefix.length) : row.path;
         const slashIdx = rel.indexOf("/");
@@ -1486,16 +1740,11 @@ export class GroundedDomainDO extends DurableObject<Env> {
       ({ visible, directories } = filterAndCollectDirs(loadRows()));
     }
 
-    const notes = visible.map((row) => {
-      const latest = this.sql
-        .exec<CheckRow>(
-          "SELECT * FROM checks WHERE note_path = ? ORDER BY checked_at DESC, rowid DESC LIMIT 1",
-          row.path,
-        )
-        .toArray()[0];
+    const briefs = visible.map((row) => {
+      const latest = this.getLatestCheck(row.path);
       const edges = this.sql
         .exec<{ witness_uri: string }>(
-          "SELECT witness_uri FROM edges WHERE note_path = ? ORDER BY witness_uri ASC",
+          "SELECT witness_uri FROM edges WHERE brief_path = ? ORDER BY witness_uri ASC",
           row.path,
         )
         .toArray()
@@ -1516,40 +1765,46 @@ export class GroundedDomainDO extends DurableObject<Env> {
       ...(pathPrefix ? { path_prefix: pathPrefix } : {}),
       recursive,
       directories,
-      notes,
+      briefs,
     });
   }
 
-  private async handleGetNoteByPath(notePath: string, url: URL): Promise<Response> {
-    let note = this.sql
-      .exec<NoteRow>("SELECT * FROM notes WHERE path = ?", notePath)
-      .toArray()[0];
-    if (!note) {
-      return Response.json({ error: `note ${notePath} not found` }, { status: 404 });
+  private async handleGetBriefByPath(briefPath: string, url: URL): Promise<Response> {
+    let brief = this.sql.exec<BriefRow>("SELECT * FROM briefs WHERE path = ?", briefPath).toArray()[0];
+    if (!brief) {
+      return Response.json({ error: `brief ${briefPath} not found` }, { status: 404 });
     }
 
-    await this.ensureFresh([notePath]);
-    note = this.sql
-      .exec<NoteRow>("SELECT * FROM notes WHERE path = ?", notePath)
-      .toArray()[0];
-    if (!note) {
-      return Response.json({ error: `note ${notePath} not found` }, { status: 404 });
+    await this.ensureFresh([briefPath]);
+    brief = this.sql.exec<BriefRow>("SELECT * FROM briefs WHERE path = ?", briefPath).toArray()[0];
+    if (!brief) {
+      return Response.json({ error: `brief ${briefPath} not found` }, { status: 404 });
     }
 
     const edges = this.sql
       .exec<{ witness_uri: string }>(
-        "SELECT witness_uri FROM edges WHERE note_path = ? ORDER BY witness_uri ASC",
-        notePath,
+        "SELECT witness_uri FROM edges WHERE brief_path = ? ORDER BY witness_uri ASC",
+        briefPath,
       )
       .toArray()
       .map((r) => r.witness_uri);
 
-    const latestRow = this.sql
-      .exec<CheckRow>(
-        "SELECT * FROM checks WHERE note_path = ? ORDER BY checked_at DESC, rowid DESC LIMIT 1",
-        notePath,
+    const citingBriefs = this.sql
+      .exec<{ brief_path: string }>(
+        "SELECT brief_path FROM edges WHERE witness_uri = ? ORDER BY brief_path ASC",
+        briefPath,
       )
-      .toArray()[0];
+      .toArray()
+      .map((r) => r.brief_path);
+
+    const latestRow = this.getLatestCheck(briefPath);
+    const parsedReport = latestRow
+      ? (JSON.parse(latestRow.report_json) as {
+          verdict: string;
+          claims?: ClaimNodeReport[];
+          assumptions?: string[];
+        })
+      : null;
 
     const includeSet = new Set(
       (url.searchParams.get("include") ?? "")
@@ -1561,7 +1816,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
     const latestCheck = latestRow
       ? {
           id: latestRow.id,
-          note_sha256: latestRow.note_sha256,
+          brief_sha256: latestRow.brief_sha256,
           verdict: latestRow.verdict,
           verified_claims: latestRow.verified_claims,
           total_claims: latestRow.total_claims,
@@ -1569,54 +1824,73 @@ export class GroundedDomainDO extends DurableObject<Env> {
           requests: latestRow.requests,
           duration_ms: latestRow.duration_ms,
           checked_at: latestRow.checked_at,
-          ...(includeSet.has("report") ? { report: JSON.parse(latestRow.report_json) } : {}),
+          ...(includeSet.has("report") ? { report: parsedReport } : {}),
         }
       : null;
 
     let source: string | undefined;
     if (includeSet.has("source")) {
-      const obj = await this.env.BLOBS.get(note.r2_key);
+      const obj = await this.env.BLOBS.get(brief.r2_key);
       if (obj) {
         source = await obj.text();
       }
     }
 
+    const verdict = brief.dirty === 1 ? "dirty" : (latestRow?.verdict ?? "unchecked");
+    const inheritedAssumptions = this.collectInheritedAssumptions(briefPath);
+    const markdown = verbalizeBriefReader({
+      path: briefPath,
+      verdict,
+      report: parsedReport,
+      inheritedAssumptions,
+      citingBriefs,
+    });
+
     return Response.json({
-      note: {
-        ...note,
-        dirty: note.dirty === 1,
-        verdict: note.dirty === 1 ? "dirty" : (latestRow?.verdict ?? "unchecked"),
+      brief: {
+        ...brief,
+        dirty: brief.dirty === 1,
+        verdict,
         drifted: latestRow ? latestRow.verdict !== "true" : false,
       },
+      markdown,
       edges,
+      citing_briefs: citingBriefs,
+      inherited_assumptions: inheritedAssumptions,
       latest_check: latestCheck,
       ...(source !== undefined ? { source } : {}),
     });
   }
 
-  private handleDeleteNote(notePath: string): Response {
+  private handleDeleteBrief(briefPath: string): Response {
     const existing = this.sql
       .exec<{ path: string; namespace: string | null }>(
-        "SELECT path, namespace FROM notes WHERE path = ?",
-        notePath,
+        "SELECT path, namespace FROM briefs WHERE path = ?",
+        briefPath,
       )
       .toArray()[0];
     if (!existing) {
-      return Response.json({ error: `note ${notePath} not found` }, { status: 404 });
+      return Response.json({ error: `brief ${briefPath} not found` }, { status: 404 });
     }
+    const dirtied = new Set<string>(this.dirtyTransitiveBriefsForTarget(briefPath, briefPath));
     // Immutable R2 blobs are intentionally retained for historical checks auditability.
-    this.sql.exec("DELETE FROM edges WHERE note_path = ?", notePath);
-    this.sql.exec("DELETE FROM search_docs WHERE note_path = ?", notePath);
-    this.sql.exec("DELETE FROM notes WHERE path = ?", notePath);
-    const dirtiedNotePaths = existing.namespace ? this.dirtyDependentNotes(notePath) : [];
+    this.sql.exec("DELETE FROM edges WHERE brief_path = ?", briefPath);
+    this.sql.exec("DELETE FROM search_docs WHERE brief_path = ?", briefPath);
+    this.sql.exec("DELETE FROM briefs WHERE path = ?", briefPath);
+    if (existing.namespace) {
+      for (const p of this.dirtyDependentBriefs(briefPath)) {
+        dirtied.add(p);
+      }
+    }
+    const dirtiedBriefPaths = [...dirtied].sort();
     return Response.json({
       deleted: true,
-      path: notePath,
-      ...(dirtiedNotePaths.length > 0 ? { dirtied_dependent_note_paths: dirtiedNotePaths } : {}),
+      path: briefPath,
+      ...(dirtiedBriefPaths.length > 0 ? { dirtied_dependent_brief_paths: dirtiedBriefPaths } : {}),
     });
   }
 
-  private handleGetNoteChecks(notePath: string, url: URL): Response {
+  private handleGetBriefChecks(briefPath: string, url: URL): Response {
     const limitParam = Number(url.searchParams.get("limit") ?? 50);
     const limit = Number.isFinite(limitParam) ? Math.min(Math.max(Math.trunc(limitParam), 1), 200) : 50;
     const includeReport = (url.searchParams.get("include") ?? "")
@@ -1626,16 +1900,16 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
     const rows = this.sql
       .exec<CheckRow>(
-        "SELECT * FROM checks WHERE note_path = ? ORDER BY checked_at DESC, rowid DESC LIMIT ?",
-        notePath,
+        "SELECT * FROM checks WHERE brief_path = ? ORDER BY checked_at DESC, rowid DESC LIMIT ?",
+        briefPath,
         limit,
       )
       .toArray();
 
     const checks = rows.map((row) => ({
       id: row.id,
-      note_path: row.note_path,
-      note_sha256: row.note_sha256,
+      brief_path: row.brief_path,
+      brief_sha256: row.brief_sha256,
       verdict: row.verdict,
       verified_claims: row.verified_claims,
       total_claims: row.total_claims,
@@ -1646,7 +1920,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
       ...(includeReport ? { report: JSON.parse(row.report_json) } : {}),
     }));
 
-    return Response.json({ note_path: notePath, checks });
+    return Response.json({ brief_path: briefPath, checks });
   }
 
   private releaseUrlRefresh(uri: string): void {
@@ -1659,15 +1933,16 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
   /**
    * Claim expired `https://` URL witnesses in scope for single-flight TTL revalidation
-   * in the stateless Worker. Concurrent callers seeing an already-claimed URI wait
-   * on the lightweight in-memory promise instead of issuing duplicate origin requests.
+   * in the stateless Worker. Expands `brief_path` and `path_prefix` transitively
+   * upstream across brief-as-witness edges so expired URLs cited by upstream briefs
+   * are refreshed before reading downstream briefs.
    */
   private async handleClaimExpiredWitnesses(request: Request): Promise<Response> {
     const body = (await request.json().catch(() => ({}))) as {
       witness_uri?: string;
       witness_prefix?: string;
       witness_prefixes?: string[];
-      note_path?: string;
+      brief_path?: string;
       path_prefix?: string;
       uris?: string[];
       ttl_ms?: number;
@@ -1679,27 +1954,40 @@ export class GroundedDomainDO extends DurableObject<Env> {
     const cutoff = Date.now() - ttlMs;
 
     let candidates: WitnessRow[];
-    if (body.note_path) {
+    if (body.brief_path) {
+      const rootPath = normalizeBriefPath(body.brief_path);
+      const scopeBriefs = collectUpstreamBriefs([rootPath], this.loadBriefEdgeMap(), true);
+      const placeholders = scopeBriefs.map(() => "?").join(", ");
       candidates = this.sql
         .exec<WitnessRow>(
-          `SELECT w.* FROM witnesses w
+          `SELECT DISTINCT w.* FROM witnesses w
            INNER JOIN edges e ON e.witness_uri = w.uri
-           WHERE e.note_path = ? AND w.uri LIKE 'https://%' AND w.checked_at <= ?`,
-          normalizeNotePath(body.note_path),
+           WHERE e.brief_path IN (${placeholders}) AND w.uri LIKE 'https://%' AND w.checked_at <= ?`,
+          ...scopeBriefs,
           cutoff,
         )
         .toArray();
     } else if (body.path_prefix) {
       const dirPrefix = normalizeDirPrefix(body.path_prefix);
-      candidates = this.sql
-        .exec<WitnessRow>(
-          `SELECT DISTINCT w.* FROM witnesses w
-           INNER JOIN edges e ON e.witness_uri = w.uri
-           WHERE e.note_path LIKE ? AND w.uri LIKE 'https://%' AND w.checked_at <= ?`,
-          `${dirPrefix}%`,
-          cutoff,
-        )
-        .toArray();
+      const seedBriefs = this.sql
+        .exec<{ path: string }>("SELECT path FROM briefs WHERE path LIKE ?", `${dirPrefix}%`)
+        .toArray()
+        .map((r) => r.path);
+      if (seedBriefs.length === 0) {
+        candidates = [];
+      } else {
+        const scopeBriefs = collectUpstreamBriefs(seedBriefs, this.loadBriefEdgeMap(), true);
+        const placeholders = scopeBriefs.map(() => "?").join(", ");
+        candidates = this.sql
+          .exec<WitnessRow>(
+            `SELECT DISTINCT w.* FROM witnesses w
+             INNER JOIN edges e ON e.witness_uri = w.uri
+             WHERE e.brief_path IN (${placeholders}) AND w.uri LIKE 'https://%' AND w.checked_at <= ?`,
+            ...scopeBriefs,
+            cutoff,
+          )
+          .toArray();
+      }
     } else if (
       (Array.isArray(body.uris) && body.uris.length > 0) ||
       (Array.isArray(body.witness_prefixes) && body.witness_prefixes.length > 0)
@@ -1745,10 +2033,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
         .toArray();
     } else {
       candidates = this.sql
-        .exec<WitnessRow>(
-          "SELECT * FROM witnesses WHERE uri LIKE 'https://%' AND checked_at <= ?",
-          cutoff,
-        )
+        .exec<WitnessRow>("SELECT * FROM witnesses WHERE uri LIKE 'https://%' AND checked_at <= ?", cutoff)
         .toArray();
     }
 
@@ -1841,8 +2126,9 @@ export class GroundedDomainDO extends DurableObject<Env> {
 
   /**
    * Commit witness metadata for a blob already stored content-addressed in R2.
-   * Verifies presence via BLOBS.head without streaming witness bytes through the DO.
-   * Cheaply dirties downstream citing notes whenever `content_sha256` changes.
+   * Rejects collisions with existing brief paths (HTTP 409), verifies presence
+   * via BLOBS.head without streaming bytes through the DO, and transitively
+   * dirties downstream citing briefs whenever `content_sha256` changes.
    */
   private async handleCommitWitness(request: Request): Promise<Response> {
     const body = (await request.json()) as {
@@ -1857,20 +2143,33 @@ export class GroundedDomainDO extends DurableObject<Env> {
       deduplicated?: boolean;
     };
     if (!body.uri || !body.r2_key || !body.content_sha256) {
+      return Response.json({ error: "`uri`, `r2_key`, and `content_sha256` are required" }, { status: 400 });
+    }
+    assertContentAddressedKey(body.r2_key, body.content_sha256, request.headers.get("x-tether-hash"));
+
+    const briefCollision = this.sql
+      .exec<{ path: string }>("SELECT path FROM briefs WHERE path = ?", body.uri)
+      .toArray()[0];
+    if (briefCollision) {
       return Response.json(
-        { error: "`uri`, `r2_key`, and `content_sha256` are required" },
-        { status: 400 },
+        { error: `conflict: uri "${body.uri}" is already occupied by a brief` },
+        { status: 409 },
       );
     }
-    assertContentAddressedKey(
-      body.r2_key,
-      body.content_sha256,
-      request.headers.get("x-tether-space-hash"),
-    );
 
     const head = await this.env.BLOBS.head(body.r2_key);
     if (!head) {
       return Response.json({ error: `blob ${body.r2_key} not found in BLOBS` }, { status: 404 });
+    }
+
+    const postBriefCollision = this.sql
+      .exec<{ path: string }>("SELECT path FROM briefs WHERE path = ?", body.uri)
+      .toArray()[0];
+    if (postBriefCollision) {
+      return Response.json(
+        { error: `conflict: uri "${body.uri}" is already occupied by a brief` },
+        { status: 409 },
+      );
     }
 
     const prev = this.sql
@@ -1879,8 +2178,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
     const changed = !prev || prev.content_sha256 !== body.content_sha256;
 
     const byteLength = body.byte_length ?? head.size;
-    const contentType =
-      body.content_type ?? head.httpMetadata?.contentType ?? "application/octet-stream";
+    const contentType = body.content_type ?? head.httpMetadata?.contentType ?? "application/octet-stream";
     const etag = body.etag ?? head.httpEtag ?? null;
     const lastModified = body.last_modified ?? null;
     const now = Date.now();
@@ -1912,7 +2210,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
       checkedAt,
     );
 
-    const dirtiedNotePaths = changed ? this.dirtyNotesForWitness(body.uri) : [];
+    const dirtiedBriefPaths = changed ? this.dirtyTransitiveBriefsForTarget(body.uri) : [];
     this.releaseUrlRefresh(body.uri);
 
     return Response.json({
@@ -1925,7 +2223,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
       checked_at: checkedAt,
       blob_deduplicated: body.deduplicated ?? false,
       changed,
-      dirtied_note_paths: dirtiedNotePaths,
+      dirtied_brief_paths: dirtiedBriefPaths,
     });
   }
 
@@ -1934,34 +2232,27 @@ export class GroundedDomainDO extends DurableObject<Env> {
     const prefix = url.searchParams.get("prefix");
 
     if (uri) {
-      const witness = this.sql
-        .exec<WitnessRow>("SELECT * FROM witnesses WHERE uri = ?", uri)
-        .toArray()[0];
+      const witness = this.sql.exec<WitnessRow>("SELECT * FROM witnesses WHERE uri = ?", uri).toArray()[0];
       if (!witness) {
         return Response.json({ error: `witness ${uri} not found` }, { status: 404 });
       }
-      const citingNotes = this.sql
-        .exec<NoteRow>(
-          `SELECT n.* FROM notes n
-           INNER JOIN edges e ON e.note_path = n.path
+      const citingBriefs = this.sql
+        .exec<BriefRow>(
+          `SELECT b.* FROM briefs b
+           INNER JOIN edges e ON e.brief_path = b.path
            WHERE e.witness_uri = ?
-           ORDER BY n.path ASC`,
+           ORDER BY b.path ASC`,
           uri,
         )
         .toArray();
-      return Response.json({ witness, citing_notes: citingNotes });
+      return Response.json({ witness, citing_briefs: citingBriefs });
     }
 
     const witnesses = prefix
       ? this.sql
-          .exec<WitnessRow>(
-            "SELECT * FROM witnesses WHERE uri LIKE ? ORDER BY updated_at DESC",
-            `${prefix}%`,
-          )
+          .exec<WitnessRow>("SELECT * FROM witnesses WHERE uri LIKE ? ORDER BY updated_at DESC", `${prefix}%`)
           .toArray()
-      : this.sql
-          .exec<WitnessRow>("SELECT * FROM witnesses ORDER BY updated_at DESC")
-          .toArray();
+      : this.sql.exec<WitnessRow>("SELECT * FROM witnesses ORDER BY updated_at DESC").toArray();
 
     return Response.json({ witnesses });
   }
@@ -1978,7 +2269,7 @@ export class GroundedDomainDO extends DurableObject<Env> {
       return Response.json({ error: `witness ${uri} not found` }, { status: 404 });
     }
     this.sql.exec("DELETE FROM witnesses WHERE uri = ?", uri);
-    const dirtiedNotePaths = this.dirtyNotesForWitness(uri);
-    return Response.json({ deleted: true, uri, dirtied_note_paths: dirtiedNotePaths });
+    const dirtiedBriefPaths = this.dirtyTransitiveBriefsForTarget(uri);
+    return Response.json({ deleted: true, uri, dirtied_brief_paths: dirtiedBriefPaths });
   }
 }

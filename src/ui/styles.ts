@@ -289,7 +289,7 @@ mark {
   line-height: 1;
 }
 
-.space-bar {
+.tether-bar {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -298,10 +298,10 @@ mark {
   padding: 6px 10px;
   box-shadow: 0 2px 10px -6px rgba(0, 0, 0, 0.12);
 }
-.space-bar:focus-within {
+.tether-bar:focus-within {
   border-color: var(--accent);
 }
-.space-prefix {
+.tether-prefix {
   font-family: var(--font-mono);
   font-style: italic;
   font-weight: 500;
@@ -309,7 +309,7 @@ mark {
   font-size: 11.5px;
   user-select: none;
 }
-.space-input {
+.tether-input {
   flex: 1;
   min-width: 0;
   border: none;
@@ -677,14 +677,15 @@ mark {
   color: var(--ink-soft);
   flex-shrink: 0;
 }
-.pane-kind.note { color: var(--accent); }
+.pane-kind.brief { color: var(--accent); }
 .pane-kind.witness { color: var(--ok); }
-.pane-crumb {
-  font-size: 13px;
-  color: var(--ink-soft);
+.pane-head-meta {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .pane-head-actions {
   display: flex;
@@ -709,13 +710,24 @@ mark {
 /* ── Editorial Typography (Basecamp Sheet) ──────────────────────────────── */
 
 .doc-header {
-  margin-bottom: 24px;
-  padding-bottom: 18px;
+  margin-bottom: 22px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--line);
 }
+.doc-header:has(.seg-tabs) {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.doc-eyebrow {
+  margin: 0 0 4px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  word-break: break-word;
+}
 .doc-title {
-  margin: 0 0 10px;
-  font-size: 32px;
+  margin: 0 0 12px;
+  font-size: 30px;
   font-weight: 800;
   letter-spacing: -0.026em;
   line-height: 1.15;
@@ -772,6 +784,7 @@ mark {
   letter-spacing: -0.014em;
   color: var(--ink);
 }
+.prose > :first-child { margin-top: 0; }
 .prose h1, .prose h2, .prose h3, .prose h4 {
   color: var(--ink);
   font-weight: 800;
@@ -783,8 +796,9 @@ mark {
 .prose h2 { font-size: 21px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 .prose h3 { font-size: 17px; }
 .prose p { margin: 0.8em 0; }
-.prose ul, .prose ol { padding-left: 22px; margin: 0.7em 0; }
-.prose li { margin: 0.35em 0; }
+.prose ul, .prose ol { padding-left: 22px; margin: 0.8em 0; }
+.prose li { margin: 0.65em 0; }
+.prose li ul, .prose li ol { margin: 0.4em 0; }
 .prose blockquote {
   margin: 1.1em 0;
   padding: 10px 16px;

@@ -1,22 +1,19 @@
-import { putContentAddressedBlob, spaceHashHex } from "./blobs";
+import { putContentAddressedBlob, tetherHashHex } from "./blobs";
 import { GroundedDomainDO } from "./domain-do";
 import type { Env, WorkerExports } from "./env";
-import {
-  ensureFreshUrlWitnesses,
-  ensureUrlWitnesses,
-  extractCitedUrls,
-} from "./fetch-witness";
+import { handleWorkerExportTether } from "./export";
+import { ensureFreshUrlWitnesses, ensureUrlWitnesses, extractCitedUrls } from "./fetch-witness";
 import { handleGitHubWebhook } from "./github-webhook";
 import { WORKERS_AI_JEV_MODEL } from "./jev";
 import { handleMcpRequest } from "./mcp";
-import { decodeUrlNotePath, normalizeNotePath } from "./paths";
+import { decodeUrlBriefPath, normalizeBriefPath } from "./paths";
 import { runJevSmokeTest } from "./smoke";
 import { renderWebUi } from "./ui";
 import { getEngineInfo } from "./wasm";
 
 export { GroundedDomainDO };
 
-function getDomainNamespace(ctx: ExecutionContext): DurableObjectNamespace<GroundedDomainDO> {
+function getTetherNamespace(ctx: ExecutionContext): DurableObjectNamespace<GroundedDomainDO> {
   return (ctx as unknown as { exports: WorkerExports }).exports.GroundedDomainDO;
 }
 
@@ -50,8 +47,8 @@ function checkBearerAuth(request: Request, env: Env): Response | null {
   return null;
 }
 
-async function handleWorkerPutNote(
-  space: string,
+async function handleWorkerPutBrief(
+  tether: string,
   request: Request,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
@@ -62,50 +59,49 @@ async function handleWorkerPutNote(
     expected_sha256?: string | null;
     is_markdown?: boolean;
   };
-  if (!body.path || typeof body.source !== "string") {
-    return Response.json({ error: "`path` and `source` are required" }, { status: 400 });
-  }
-  let notePath: string;
-  try {
-    notePath = normalizeNotePath(body.path);
-  } catch (err) {
+  if (body.is_markdown === true) {
     return Response.json(
-      { error: err instanceof Error ? err.message : String(err) },
+      {
+        error:
+          "Markdown briefs with brief fences are not supported; publish pure .brief source at an extensionless path",
+      },
       { status: 400 },
     );
   }
-  const isMarkdown = body.is_markdown ?? notePath.endsWith(".md");
+  if (!body.path || typeof body.source !== "string") {
+    return Response.json({ error: "`path` and `source` are required" }, { status: 400 });
+  }
+  let briefPath: string;
+  try {
+    briefPath = normalizeBriefPath(body.path);
+  } catch (err) {
+    return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 400 });
+  }
   const bytes = new TextEncoder().encode(body.source);
-  const stored = await putContentAddressedBlob(
-    env.BLOBS,
-    space,
-    bytes,
-    isMarkdown ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8",
-  );
+  const stored = await putContentAddressedBlob(env.BLOBS, tether, bytes, "text/plain; charset=utf-8");
 
   const commitUrl = new URL(request.url);
-  commitUrl.pathname = "/notes/commit";
+  commitUrl.pathname = "/briefs/commit";
   return stub.fetch(
     new Request(commitUrl.toString(), {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-tether-space-hash": stored.space_hash,
+        "x-tether-hash": stored.tether_hash,
       },
       body: JSON.stringify({
-        path: notePath,
+        path: briefPath,
         r2_key: stored.r2_key,
         content_sha256: stored.content_sha256,
         expected_sha256: body.expected_sha256,
-        is_markdown: isMarkdown,
         deduplicated: stored.deduplicated,
       }),
     }),
   );
 }
 
-async function handleWorkerPublishNote(
-  space: string,
+async function handleWorkerPublishBrief(
+  tether: string,
   request: Request,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
@@ -117,50 +113,49 @@ async function handleWorkerPublishNote(
     is_markdown?: boolean;
     model?: string;
   };
-  if (!body.path || typeof body.source !== "string") {
-    return Response.json({ error: "`path` and `source` are required" }, { status: 400 });
-  }
-  let notePath: string;
-  try {
-    notePath = normalizeNotePath(body.path);
-  } catch (err) {
+  if (body.is_markdown === true) {
     return Response.json(
-      { error: err instanceof Error ? err.message : String(err) },
+      {
+        error:
+          "Markdown briefs with brief fences are not supported; publish pure .brief source at an extensionless path",
+      },
       { status: 400 },
     );
   }
-  const isMarkdown = body.is_markdown ?? notePath.endsWith(".md");
+  if (!body.path || typeof body.source !== "string") {
+    return Response.json({ error: "`path` and `source` are required" }, { status: 400 });
+  }
+  let briefPath: string;
+  try {
+    briefPath = normalizeBriefPath(body.path);
+  } catch (err) {
+    return Response.json({ error: err instanceof Error ? err.message : String(err) }, { status: 400 });
+  }
 
   // Auto-fetch any cited https:// or GitHub witness URLs in the stateless Worker
   // so URL witnesses work with zero prior put_witness calls and zero blob bytes in the DO.
   const citedUrls = extractCitedUrls(body.source);
   if (citedUrls.length > 0) {
-    await ensureUrlWitnesses(space, citedUrls, env, stub);
+    await ensureUrlWitnesses(tether, citedUrls, env, stub);
   }
 
   const bytes = new TextEncoder().encode(body.source);
-  const stored = await putContentAddressedBlob(
-    env.BLOBS,
-    space,
-    bytes,
-    isMarkdown ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8",
-  );
+  const stored = await putContentAddressedBlob(env.BLOBS, tether, bytes, "text/plain; charset=utf-8");
 
   const publishUrl = new URL(request.url);
-  publishUrl.pathname = "/notes/publish";
+  publishUrl.pathname = "/briefs/publish";
   return stub.fetch(
     new Request(publishUrl.toString(), {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-tether-space-hash": stored.space_hash,
+        "x-tether-hash": stored.tether_hash,
       },
       body: JSON.stringify({
-        path: notePath,
+        path: briefPath,
         r2_key: stored.r2_key,
         content_sha256: stored.content_sha256,
         expected_sha256: body.expected_sha256,
-        is_markdown: isMarkdown,
         model: body.model,
         deduplicated: stored.deduplicated,
       }),
@@ -169,7 +164,7 @@ async function handleWorkerPublishNote(
 }
 
 async function handleWorkerPutWitness(
-  space: string,
+  tether: string,
   request: Request,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
@@ -200,26 +195,20 @@ async function handleWorkerPutWitness(
     } else if (typeof body.content === "string") {
       bytes = new TextEncoder().encode(body.content);
     } else {
-      return Response.json(
-        { error: "either `content` or `content_base64` is required" },
-        { status: 400 },
-      );
+      return Response.json({ error: "either `content` or `content_base64` is required" }, { status: 400 });
     }
   } else {
     const url = new URL(request.url);
     const qUri = url.searchParams.get("uri");
     if (!qUri) {
-      return Response.json(
-        { error: "`uri` query param is required for binary upload" },
-        { status: 400 },
-      );
+      return Response.json({ error: "`uri` query param is required for binary upload" }, { status: 400 });
     }
     uri = qUri;
     etag = request.headers.get("etag");
     bytes = new Uint8Array(await request.arrayBuffer());
   }
 
-  const stored = await putContentAddressedBlob(env.BLOBS, space, bytes, mime);
+  const stored = await putContentAddressedBlob(env.BLOBS, tether, bytes, mime);
 
   const commitUrl = new URL(request.url);
   commitUrl.pathname = "/witnesses/commit";
@@ -228,7 +217,7 @@ async function handleWorkerPutWitness(
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-tether-space-hash": stored.space_hash,
+        "x-tether-hash": stored.tether_hash,
       },
       body: JSON.stringify({
         uri,
@@ -306,7 +295,7 @@ export default {
     }
 
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/ui")) {
-      return renderWebUi(url.searchParams.get("space") ?? "demo");
+      return renderWebUi(url.searchParams.get("tether") ?? "demo");
     }
 
     const uiMatch = request.method === "GET" ? url.pathname.match(/^\/ui\/([^/]+)\/?$/) : null;
@@ -315,16 +304,16 @@ export default {
     }
 
     // GitHub push webhooks authenticate via X-Hub-Signature-256 when GITHUB_WEBHOOK_SECRET is set.
-    const ghWebhookMatch = url.pathname.match(/^\/domains\/([^/]+)\/webhooks\/github$/);
+    const ghWebhookMatch = url.pathname.match(/^\/tethers\/([^/]+)\/webhooks\/github$/);
     if (ghWebhookMatch) {
       if (!env.GITHUB_WEBHOOK_SECRET) {
         const authError = checkBearerAuth(request, env);
         if (authError) return authError;
       }
-      const space = decodeURIComponent(ghWebhookMatch[1]);
-      const domainNs = getDomainNamespace(ctx);
-      const stub = domainNs.get(domainNs.idFromName(space));
-      return await handleGitHubWebhook(space, request, env, stub);
+      const tether = decodeURIComponent(ghWebhookMatch[1]);
+      const tetherNs = getTetherNamespace(ctx);
+      const stub = tetherNs.get(tetherNs.idFromName(tether));
+      return await handleGitHubWebhook(tether, request, env, stub);
     }
 
     const authError = checkBearerAuth(request, env);
@@ -351,8 +340,7 @@ export default {
         (url.searchParams.has("stripBodyModel")
           ? url.searchParams.get("stripBodyModel") === "true"
           : undefined);
-      const includeImage =
-        body.includeImage ?? url.searchParams.get("includeImage") !== "false";
+      const includeImage = body.includeImage ?? url.searchParams.get("includeImage") !== "false";
 
       try {
         return await runJevSmokeTest(env, { model, stripBodyModel, includeImage });
@@ -368,31 +356,34 @@ export default {
       }
     }
 
-    // Route `/domains/:space/...` to the GroundedDomainDO for that space.
-    // Raw note/witness uploads and witness blob streams are handled directly
+    // Route `/tethers/:tether/...` to the GroundedDomainDO for that tether.
+    // Raw brief/witness uploads and witness blob streams are handled directly
     // against R2 here in the stateless Worker so blob bytes never flow through the DO.
-    const match = url.pathname.match(/^\/domains\/([^/]+)(\/.*)?$/);
+    const match = url.pathname.match(/^\/tethers\/([^/]+)(\/.*)?$/);
     if (match) {
-      const space = decodeURIComponent(match[1]);
+      const tether = decodeURIComponent(match[1]);
       const subpath = match[2] || "/status";
       if (subpath === "/mcp") {
-        return await handleMcpRequest(request, env, ctx, space);
+        return await handleMcpRequest(request, env, ctx, tether);
       }
 
-      const domainNs = getDomainNamespace(ctx);
-      const id = domainNs.idFromName(space);
-      const stub = domainNs.get(id);
+      const tetherNs = getTetherNamespace(ctx);
+      const id = tetherNs.idFromName(tether);
+      const stub = tetherNs.get(id);
 
-      if (request.method === "PUT" && subpath === "/notes") {
-        return await handleWorkerPutNote(space, request, env, stub);
+      if (request.method === "GET" && subpath === "/export") {
+        return await handleWorkerExportTether(tether, env, stub);
+      }
+      if (request.method === "PUT" && subpath === "/briefs") {
+        return await handleWorkerPutBrief(tether, request, env, stub);
       }
       if (request.method === "POST" && subpath === "/publish") {
-        return await handleWorkerPublishNote(space, request, env, stub);
+        return await handleWorkerPublishBrief(tether, request, env, stub);
       }
       if (request.method === "GET" && subpath === "/about") {
         const uris = url.searchParams.getAll("uri").filter(Boolean);
         const prefixes = url.searchParams.getAll("prefix").filter(Boolean);
-        await ensureFreshUrlWitnesses(space, env, stub, {
+        await ensureFreshUrlWitnesses(tether, env, stub, {
           ...(uris.length === 1 ? { witness_uri: uris[0] } : {}),
           ...(uris.length > 1 ? { uris } : {}),
           ...(prefixes.length === 1 ? { witness_prefix: prefixes[0] } : {}),
@@ -418,7 +409,7 @@ export default {
             ? parsed.prefixes.filter((p): p is string => typeof p === "string" && Boolean(p.trim()))
             : []),
         ];
-        await ensureFreshUrlWitnesses(space, env, stub, {
+        await ensureFreshUrlWitnesses(tether, env, stub, {
           ...(uris.length === 1 ? { witness_uri: uris[0] } : {}),
           ...(uris.length > 1 ? { uris } : {}),
           ...(prefixes.length === 1 ? { witness_prefix: prefixes[0] } : {}),
@@ -431,7 +422,7 @@ export default {
             method: "POST",
             headers: {
               "content-type": "application/json",
-              "x-tether-space-hash": await spaceHashHex(space),
+              "x-tether-hash": await tetherHashHex(tether),
             },
             body: rawBody || "{}",
           }),
@@ -441,37 +432,36 @@ export default {
         subpath === "/search" &&
         url.searchParams.get("repair") !== "false"
       ) {
-        await ensureFreshUrlWitnesses(space, env, stub, {
+        await ensureFreshUrlWitnesses(tether, env, stub, {
           path_prefix: url.searchParams.get("path_prefix") ?? undefined,
         });
       } else if (
         request.method === "GET" &&
-        subpath === "/notes" &&
+        subpath === "/briefs" &&
         url.searchParams.get("repair") !== "false"
       ) {
-        await ensureFreshUrlWitnesses(space, env, stub, {
-          witness_uri:
-            url.searchParams.get("witness_uri") ?? url.searchParams.get("uri") ?? undefined,
+        await ensureFreshUrlWitnesses(tether, env, stub, {
+          witness_uri: url.searchParams.get("witness_uri") ?? url.searchParams.get("uri") ?? undefined,
           witness_prefix:
             url.searchParams.get("witness_prefix") ?? url.searchParams.get("prefix") ?? undefined,
           path_prefix: url.searchParams.get("path_prefix") ?? undefined,
         });
       } else if (
         request.method === "GET" &&
-        subpath.startsWith("/notes/") &&
-        subpath.length > "/notes/".length &&
+        subpath.startsWith("/briefs/") &&
+        subpath.length > "/briefs/".length &&
         !subpath.endsWith("/checks")
       ) {
-        const rawRest = subpath.slice("/notes/".length);
+        const rawRest = subpath.slice("/briefs/".length);
         try {
-          const notePath = normalizeNotePath(decodeUrlNotePath(rawRest));
-          await ensureFreshUrlWitnesses(space, env, stub, { note_path: notePath });
+          const briefPath = normalizeBriefPath(decodeUrlBriefPath(rawRest));
+          await ensureFreshUrlWitnesses(tether, env, stub, { brief_path: briefPath });
         } catch {
           // Let the DO return a structured 400 for invalid paths.
         }
       }
       if (request.method === "PUT" && subpath === "/witnesses") {
-        return await handleWorkerPutWitness(space, request, env, stub);
+        return await handleWorkerPutWitness(tether, request, env, stub);
       }
       if (
         request.method === "GET" &&
@@ -484,8 +474,10 @@ export default {
       const forwardUrl = new URL(request.url);
       forwardUrl.pathname = subpath;
       const forwardHeaders = new Headers(request.headers);
-      forwardHeaders.set("x-tether-space-hash", await spaceHashHex(space));
-      return stub.fetch(new Request(forwardUrl.toString(), new Request(request, { headers: forwardHeaders })));
+      forwardHeaders.set("x-tether-hash", await tetherHashHex(tether));
+      return stub.fetch(
+        new Request(forwardUrl.toString(), new Request(request, { headers: forwardHeaders })),
+      );
     }
 
     return Response.json(
@@ -493,27 +485,28 @@ export default {
         service: "tether",
         routes: [
           "GET /",
-          "GET /ui/:space",
+          "GET /ui/:tether",
           "GET /health",
           "POST /smoke/jev",
           "POST /mcp",
-          "POST /domains/:space/mcp",
-          "GET /domains/:space/status",
-          "POST /domains/:space/publish",
-          "GET /domains/:space/about?uri=...&prefix=...",
-          "POST /domains/:space/about",
-          "GET /domains/:space/search?q=...&kind=all|claim|assumption&path_prefix=...&limit=20",
-          "POST /domains/:space/webhooks/github",
-          "PUT /domains/:space/notes",
-          "POST /domains/:space/notes/commit",
-          "GET /domains/:space/notes?path_prefix=...&recursive=false&witness_uri=...&witness_prefix=...",
-          "GET /domains/:space/notes/:path?include=source,report",
-          "DELETE /domains/:space/notes/:path",
-          "GET /domains/:space/notes/:path/checks?limit=...&include=report",
-          "PUT /domains/:space/witnesses",
-          "POST /domains/:space/witnesses/commit",
-          "GET /domains/:space/witnesses?uri=...&prefix=...&include=blob",
-          "DELETE /domains/:space/witnesses?uri=...",
+          "POST /tethers/:tether/mcp",
+          "GET /tethers/:tether/status",
+          "GET /tethers/:tether/export",
+          "POST /tethers/:tether/publish",
+          "GET /tethers/:tether/about?uri=...&prefix=...",
+          "POST /tethers/:tether/about",
+          "GET /tethers/:tether/search?q=...&kind=all|claim|assumption&path_prefix=...&limit=20",
+          "POST /tethers/:tether/webhooks/github",
+          "PUT /tethers/:tether/briefs",
+          "POST /tethers/:tether/briefs/commit",
+          "GET /tethers/:tether/briefs?path_prefix=...&recursive=false&witness_uri=...&witness_prefix=...",
+          "GET /tethers/:tether/briefs/:path?include=source,report",
+          "DELETE /tethers/:tether/briefs/:path",
+          "GET /tethers/:tether/briefs/:path/checks?limit=...&include=report",
+          "PUT /tethers/:tether/witnesses",
+          "POST /tethers/:tether/witnesses/commit",
+          "GET /tethers/:tether/witnesses?uri=...&prefix=...&include=blob",
+          "DELETE /tethers/:tether/witnesses?uri=...",
         ],
       },
       { status: 404 },

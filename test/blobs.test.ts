@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { putContentAddressedBlob, sha256Hex, spaceHashHex } from "../src/blobs";
+import { putContentAddressedBlob, sha256Hex, tetherHashHex } from "../src/blobs";
 
 function createFakeBucket() {
   const store = new Map<string, { bytes: Uint8Array; contentType?: string }>();
@@ -18,32 +18,32 @@ function createFakeBucket() {
 }
 
 describe("putContentAddressedBlob", () => {
-  it("writes under spaces/<space_sha256>/sha256/<content_sha256> and deduplicates on repeat writes", async () => {
+  it("writes under tethers/<tether_sha256>/sha256/<content_sha256> and deduplicates on repeat writes", async () => {
     const { bucket, getPutCount } = createFakeBucket();
     const payload = new TextEncoder().encode("hello tether");
-    const expectedSpaceHash = await spaceHashHex("demo-space");
+    const expectedTetherHash = await tetherHashHex("demo-tether");
     const expectedContentHash = await sha256Hex(payload);
 
-    const first = await putContentAddressedBlob(bucket, "demo-space", payload, "text/plain");
+    const first = await putContentAddressedBlob(bucket, "demo-tether", payload, "text/plain");
     expect(first).toEqual({
-      r2_key: `spaces/${expectedSpaceHash}/sha256/${expectedContentHash}`,
-      space_hash: expectedSpaceHash,
+      r2_key: `tethers/${expectedTetherHash}/sha256/${expectedContentHash}`,
+      tether_hash: expectedTetherHash,
       content_sha256: expectedContentHash,
       byte_length: payload.byteLength,
       deduplicated: false,
     });
     expect(getPutCount()).toBe(1);
 
-    const second = await putContentAddressedBlob(bucket, "demo-space", payload, "text/plain");
+    const second = await putContentAddressedBlob(bucket, "demo-tether", payload, "text/plain");
     expect(second.deduplicated).toBe(true);
     expect(second.r2_key).toBe(first.r2_key);
     expect(getPutCount()).toBe(1);
 
-    // A different space writes to its own isolated prefix.
-    const otherSpace = await putContentAddressedBlob(bucket, "other-space", payload, "text/plain");
-    expect(otherSpace.deduplicated).toBe(false);
-    expect(otherSpace.r2_key).not.toBe(first.r2_key);
-    expect(otherSpace.content_sha256).toBe(first.content_sha256);
+    // A different tether writes to its own isolated prefix.
+    const otherTether = await putContentAddressedBlob(bucket, "other-tether", payload, "text/plain");
+    expect(otherTether.deduplicated).toBe(false);
+    expect(otherTether.r2_key).not.toBe(first.r2_key);
+    expect(otherTether.content_sha256).toBe(first.content_sha256);
     expect(getPutCount()).toBe(2);
   });
 });

@@ -1,10 +1,14 @@
 /**
- * Normalize and validate a hierarchical note path (e.g. `architecture/auth/oauth.brief`).
- * Strips leading slashes, collapses repeated slashes, and rejects empty paths,
- * trailing slashes, control characters, `.` / `..` segments, or paths ending in `/checks`.
+ * Normalize and validate a hierarchical extensionless brief path (e.g. `release/notes` or
+ * `architecture/auth/oauth`). Strips leading slashes, collapses repeated slashes, and rejects
+ * empty paths, trailing slashes, control characters, `.` / `..` segments, paths ending in
+ * `/checks`, and `.brief` / `.md` / `.markdown` file extensions.
  */
-export function normalizeNotePath(raw: string): string {
-  const trimmed = raw.trim().replace(/^\/+/, "").replace(/\/{2,}/g, "/");
+export function normalizeBriefPath(raw: string): string {
+  const trimmed = raw
+    .trim()
+    .replace(/^\/+/, "")
+    .replace(/\/{2,}/g, "/");
   if (!trimmed) {
     throw new Error("`path` must be a non-empty relative path");
   }
@@ -23,16 +27,23 @@ export function normalizeNotePath(raw: string): string {
   if (trimmed === "checks" || trimmed.endsWith("/checks")) {
     throw new Error("`path` must not be `checks` or end with `/checks`");
   }
+  if (/\.(brief|md|markdown)$/i.test(trimmed)) {
+    throw new Error("brief paths must be extensionless (omit `.brief` / `.md`, e.g. `release/notes`)");
+  }
   return trimmed;
 }
 
 /**
- * Normalize an optional directory prefix for `list_notes(path_prefix=...)`.
+ * Normalize an optional directory prefix for `list_briefs(path_prefix=...)`.
  * Returns `""` for root or a normalized prefix ending in `/` (e.g. `"architecture/"`).
  */
 export function normalizeDirPrefix(raw: string | null | undefined): string {
   if (!raw) return "";
-  const trimmed = raw.trim().replace(/^\/+/, "").replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+  const trimmed = raw
+    .trim()
+    .replace(/^\/+/, "")
+    .replace(/\/{2,}/g, "/")
+    .replace(/\/+$/, "");
   if (!trimmed) return "";
   const segments = trimmed.split("/");
   for (const seg of segments) {
@@ -44,9 +55,9 @@ export function normalizeDirPrefix(raw: string | null | undefined): string {
 }
 
 /**
- * Decode a multi-segment URL note path (supporting both raw `/` and `%2F`).
+ * Decode a multi-segment URL brief path (supporting both raw `/` and `%2F`).
  */
-export function decodeUrlNotePath(rawSegmentPath: string): string {
+export function decodeUrlBriefPath(rawSegmentPath: string): string {
   return rawSegmentPath
     .split("/")
     .map((seg) => decodeURIComponent(seg))

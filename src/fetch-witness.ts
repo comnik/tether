@@ -105,7 +105,7 @@ export interface UrlWitnessSyncOutcome {
   etag?: string | null;
   last_modified?: string | null;
   changed?: boolean;
-  dirtied_note_paths?: string[];
+  dirtied_brief_paths?: string[];
   error?: string;
 }
 
@@ -123,9 +123,7 @@ async function touchWitness(
         uri,
         checked_at: checkedAt,
         ...(validators?.etag !== undefined ? { etag: validators.etag } : {}),
-        ...(validators?.last_modified !== undefined
-          ? { last_modified: validators.last_modified }
-          : {}),
+        ...(validators?.last_modified !== undefined ? { last_modified: validators.last_modified } : {}),
       }),
     }),
   );
@@ -136,7 +134,7 @@ async function touchWitness(
  * content-addressed in R2 (`BLOBS`), and commit metadata to `GroundedDomainDO`.
  */
 export async function syncUrlWitness(
-  space: string,
+  tether: string,
   uri: string,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
@@ -249,14 +247,14 @@ export async function syncUrlWitness(
   const contentType = res.headers.get("content-type") ?? "text/plain; charset=utf-8";
   const etag = options?.overrideEtag ?? res.headers.get("etag");
   const lastModified = res.headers.get("last-modified");
-  const stored = await putContentAddressedBlob(env.BLOBS, space, bytes, contentType);
+  const stored = await putContentAddressedBlob(env.BLOBS, tether, bytes, contentType);
 
   const commitResp = await stub.fetch(
     new Request("https://tether.internal/witnesses/commit", {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-tether-space-hash": stored.space_hash,
+        "x-tether-hash": stored.tether_hash,
       },
       body: JSON.stringify({
         uri,
@@ -276,7 +274,7 @@ export async function syncUrlWitness(
   }
   const commitData = (await commitResp.json().catch(() => ({}))) as {
     changed?: boolean;
-    dirtied_note_paths?: string[];
+    dirtied_brief_paths?: string[];
   };
 
   return {
@@ -287,7 +285,7 @@ export async function syncUrlWitness(
     etag,
     last_modified: lastModified,
     changed: commitData.changed,
-    dirtied_note_paths: commitData.dirtied_note_paths ?? [],
+    dirtied_brief_paths: commitData.dirtied_brief_paths ?? [],
   };
 }
 
@@ -296,7 +294,7 @@ export async function syncUrlWitness(
  * cached in R2 + DO (revalidating expired entries automatically via 5-min TTL).
  */
 export async function ensureUrlWitnesses(
-  space: string,
+  tether: string,
   uris: string[],
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
@@ -304,9 +302,9 @@ export async function ensureUrlWitnesses(
   const unique = [...new Set(uris.filter(isFetchableUrl))];
   if (unique.length === 0) return [];
   // Revalidate any already-tracked expired URLs single-flight first.
-  await ensureFreshUrlWitnesses(space, env, stub, { uris: unique });
-  // Fetch any URLs that are not yet tracked in the space.
-  return Promise.all(unique.map((uri) => syncUrlWitness(space, uri, env, stub)));
+  await ensureFreshUrlWitnesses(tether, env, stub, { uris: unique });
+  // Fetch any URLs that are not yet tracked in the tether.
+  return Promise.all(unique.map((uri) => syncUrlWitness(tether, uri, env, stub)));
 }
 
 /**
@@ -316,14 +314,14 @@ export async function ensureUrlWitnesses(
  * while keeping all fetched bytes in the stateless Worker + R2.
  */
 export async function ensureFreshUrlWitnesses(
-  space: string,
+  tether: string,
   env: Env,
   stub: DurableObjectStub<GroundedDomainDO>,
   scope?: {
     witness_uri?: string;
     witness_prefix?: string;
     witness_prefixes?: string[];
-    note_path?: string;
+    brief_path?: string;
     path_prefix?: string;
     uris?: string[];
     ttl_ms?: number;
@@ -338,7 +336,7 @@ export async function ensureFreshUrlWitnesses(
         ...(scope?.witness_uri ? { witness_uri: scope.witness_uri } : {}),
         ...(scope?.witness_prefix ? { witness_prefix: scope.witness_prefix } : {}),
         ...(scope?.witness_prefixes?.length ? { witness_prefixes: scope.witness_prefixes } : {}),
-        ...(scope?.note_path ? { note_path: scope.note_path } : {}),
+        ...(scope?.brief_path ? { brief_path: scope.brief_path } : {}),
         ...(scope?.path_prefix ? { path_prefix: scope.path_prefix } : {}),
         ...(scope?.uris?.length ? { uris: scope.uris } : {}),
         ttl_ms: ttlMs,
@@ -357,7 +355,7 @@ export async function ensureFreshUrlWitnesses(
   const tasks: Array<Promise<UrlWitnessSyncOutcome | null>> = claimed.map(async (item) => {
     let settled = false;
     try {
-      const outcome = await syncUrlWitness(space, item.uri, env, stub, {
+      const outcome = await syncUrlWitness(tether, item.uri, env, stub, {
         forceFetch: true,
         existingEtag: item.etag,
         existingLastModified: item.last_modified,

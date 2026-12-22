@@ -1,9 +1,9 @@
 export const UI_CLIENT_SCRIPT = `
 (() => {
-  const INITIAL_SPACE = document.body.dataset.initialSpace || "demo";
+  const INITIAL_TETHER = document.body.dataset.initialTether || "demo";
 
   const state = {
-    space: INITIAL_SPACE,
+    tether: INITIAL_TETHER,
     token: sessionStorage.getItem("tether_token") || "",
     authEnabled: false,
     authLocked: false,
@@ -11,10 +11,10 @@ export const UI_CLIENT_SCRIPT = `
     sidebarCollapsed: window.innerWidth < 820,
     singleMode: false,
     status: null,
-    notes: [],
+    briefs: [],
     witnesses: [],
     about: null,
-    noteCache: new Map(),
+    briefCache: new Map(),
     witnessCache: new Map(),
     checksCache: new Map(),
     blobUrls: new Map(),
@@ -46,8 +46,12 @@ export const UI_CLIENT_SCRIPT = `
     return "#";
   }
 
-  function encodeNotePath(p) {
+  function encodeBriefPath(p) {
     return String(p).split("/").map(encodeURIComponent).join("/");
+  }
+
+  function targetKindForUri(uri) {
+    return state.briefs.some((b) => b.path === uri) ? "brief" : "witness";
   }
 
   function shortUri(uri) {
@@ -185,14 +189,14 @@ export const UI_CLIENT_SCRIPT = `
       if (idx < 0) return null;
       const kind = seg.slice(0, idx);
       const key = decodeURIComponent(seg.slice(idx + 1));
-      if (kind !== "overview" && kind !== "note" && kind !== "witness") return null;
+      if (kind !== "overview" && kind !== "brief" && kind !== "witness") return null;
       return { kind, key };
     }).filter(Boolean);
     return items.length ? items : [{ kind: "overview", key: "" }];
   }
 
   function syncUrl() {
-    const targetPath = "/ui/" + encodeURIComponent(state.space);
+    const targetPath = "/ui/" + encodeURIComponent(state.tether);
     const targetHash = encodeHash(state.panes);
     const full = targetPath + targetHash;
     if (location.pathname + location.hash !== full) {
@@ -207,7 +211,7 @@ export const UI_CLIENT_SCRIPT = `
       id: "pane-" + nextPaneId++,
       kind,
       key: key || "",
-      tab: kind === "note" ? "wiki" : kind === "witness" ? "split" : "all",
+      tab: kind === "brief" ? "wiki" : kind === "witness" ? "split" : "all",
       loading: false,
       error: null,
     };
@@ -284,27 +288,27 @@ export const UI_CLIENT_SCRIPT = `
 
   async function ensurePaneData(pane, force = false) {
     if (pane.kind === "overview") return;
-    const sp = encodeURIComponent(state.space);
+    const sp = encodeURIComponent(state.tether);
 
-    if (pane.kind === "note") {
-      if (!force && state.noteCache.has(pane.key)) return;
+    if (pane.kind === "brief") {
+      if (!force && state.briefCache.has(pane.key)) return;
       pane.loading = true;
       pane.error = null;
       renderPane(pane);
       try {
         const detail = await apiJson(
-          "/domains/" + sp + "/notes/" + encodeNotePath(pane.key) + "?include=source,report"
+          "/tethers/" + sp + "/briefs/" + encodeBriefPath(pane.key) + "?include=source,report"
         );
-        state.noteCache.set(pane.key, detail);
-        const idx = state.notes.findIndex((n) => n.path === pane.key);
-        if (idx >= 0 && detail.note) {
-          state.notes[idx] = {
-            ...state.notes[idx],
-            verdict: detail.note.verdict,
-            drifted: detail.note.drifted,
-            dirty: detail.note.dirty,
-            verified_claims: detail.latest_check?.verified_claims ?? state.notes[idx].verified_claims,
-            checked_at: detail.latest_check?.checked_at ?? state.notes[idx].checked_at,
+        state.briefCache.set(pane.key, detail);
+        const idx = state.briefs.findIndex((b) => b.path === pane.key);
+        if (idx >= 0 && detail.brief) {
+          state.briefs[idx] = {
+            ...state.briefs[idx],
+            verdict: detail.brief.verdict,
+            drifted: detail.brief.drifted,
+            dirty: detail.brief.dirty,
+            verified_claims: detail.latest_check?.verified_claims ?? state.briefs[idx].verified_claims,
+            checked_at: detail.latest_check?.checked_at ?? state.briefs[idx].checked_at,
           };
           renderSidebar();
         }
@@ -325,10 +329,10 @@ export const UI_CLIENT_SCRIPT = `
       renderPane(pane);
       try {
         const qUri = encodeURIComponent(pane.key);
-        const [aboutData, notesData, blobResult] = await Promise.all([
-          apiJson("/domains/" + sp + "/about?uri=" + qUri),
-          apiJson("/domains/" + sp + "/notes?witness_uri=" + qUri + "&repair=false"),
-          apiBlob("/domains/" + sp + "/witnesses?uri=" + qUri + "&include=blob").catch((err) => ({
+        const [aboutData, briefsData, blobResult] = await Promise.all([
+          apiJson("/tethers/" + sp + "/about?uri=" + qUri),
+          apiJson("/tethers/" + sp + "/briefs?witness_uri=" + qUri + "&repair=false"),
+          apiBlob("/tethers/" + sp + "/witnesses?uri=" + qUri + "&include=blob").catch((err) => ({
             missing: true,
             error: err.message,
           })),
@@ -371,7 +375,7 @@ export const UI_CLIENT_SCRIPT = `
         state.witnessCache.set(pane.key, {
           meta,
           about: aboutData,
-          citingNotes: notesData.notes || [],
+          citingBriefs: briefsData.briefs || [],
           blobMissing: Boolean(blobResult.missing),
           blobError: blobResult.error || null,
           contentType: blobResult.contentType || meta?.content_type || "",
@@ -392,12 +396,12 @@ export const UI_CLIENT_SCRIPT = `
     }
   }
 
-  async function ensureNoteChecks(pane, force = false) {
+  async function ensureBriefChecks(pane, force = false) {
     if (!force && state.checksCache.has(pane.key)) return;
     try {
-      const sp = encodeURIComponent(state.space);
+      const sp = encodeURIComponent(state.tether);
       const data = await apiJson(
-        "/domains/" + sp + "/notes/" + encodeNotePath(pane.key) + "/checks?limit=50"
+        "/tethers/" + sp + "/briefs/" + encodeBriefPath(pane.key) + "/checks?limit=50"
       );
       state.checksCache.set(pane.key, data.checks || []);
       renderPane(pane);
@@ -407,16 +411,16 @@ export const UI_CLIENT_SCRIPT = `
     }
   }
 
-  /* ── Space Loader ───────────────────────────────────────────────────── */
+  /* ── Tether Loader ──────────────────────────────────────────────────── */
 
-  async function loadSpace(spaceName, preservePanes = false) {
-    const clean = (spaceName || "demo").trim() || "demo";
-    const changed = clean !== state.space;
-    state.space = clean;
-    $("space-input").value = clean;
+  async function loadTether(tetherName, preservePanes = false) {
+    const clean = (tetherName || "demo").trim() || "demo";
+    const changed = clean !== state.tether;
+    state.tether = clean;
+    $("tether-input").value = clean;
 
     if (changed) {
-      state.noteCache.clear();
+      state.briefCache.clear();
       state.witnessCache.clear();
       state.checksCache.clear();
       for (const url of state.blobUrls.values()) URL.revokeObjectURL(url);
@@ -430,26 +434,26 @@ export const UI_CLIENT_SCRIPT = `
       syncUrl();
     }
 
-    const sp = encodeURIComponent(state.space);
+    const sp = encodeURIComponent(state.tether);
     try {
       state.authLocked = false;
-      const [status, notesData, witnessesData, aboutData] = await Promise.all([
-        apiJson("/domains/" + sp + "/status?repair=false"),
-        apiJson("/domains/" + sp + "/notes?repair=false"),
-        apiJson("/domains/" + sp + "/witnesses"),
-        apiJson("/domains/" + sp + "/about"),
+      const [status, briefsData, witnessesData, aboutData] = await Promise.all([
+        apiJson("/tethers/" + sp + "/status?repair=false"),
+        apiJson("/tethers/" + sp + "/briefs?repair=false"),
+        apiJson("/tethers/" + sp + "/witnesses"),
+        apiJson("/tethers/" + sp + "/about"),
       ]);
       state.status = status;
-      state.notes = notesData.notes || [];
+      state.briefs = briefsData.briefs || [];
       state.witnesses = witnessesData.witnesses || [];
       state.about = aboutData;
 
-      apiJson("/domains/" + sp + "/status?repair=false").then((freshStatus) => {
+      apiJson("/tethers/" + sp + "/status?repair=false").then((freshStatus) => {
         state.status = freshStatus;
         renderOverviewIfOpen();
       }).catch(() => {});
-      apiJson("/domains/" + sp + "/notes?repair=false").then((freshNotes) => {
-        state.notes = freshNotes.notes || [];
+      apiJson("/tethers/" + sp + "/briefs?repair=false").then((freshBriefs) => {
+        state.briefs = freshBriefs.briefs || [];
         renderSidebar();
         renderOverviewIfOpen();
       }).catch(() => {});
@@ -460,7 +464,7 @@ export const UI_CLIENT_SCRIPT = `
       }
     } catch (e) {
       if (!state.authLocked) {
-        toast(e.message || "Failed to load space");
+        toast(e.message || "Failed to load tether");
       }
       renderAll();
     }
@@ -474,12 +478,50 @@ export const UI_CLIENT_SCRIPT = `
 
   /* ── Safe Lightweight Markdown Renderer ─────────────────────────────── */
 
-  function renderInlineMd(text) {
+  function dirname(p) {
+    const s = String(p || "");
+    const idx = s.lastIndexOf("/");
+    return idx > 0 ? s.slice(0, idx) : "";
+  }
+
+  function trailLabel(p) {
+    const parts = String(p || "").split("/").filter(Boolean);
+    if (parts.length <= 1) return parts[0] || "";
+    return parts.slice(-2).join("/");
+  }
+
+  function stripRedundantBriefMd(md) {
+    let text = String(md || "").replace(/\\r\\n/g, "\\n");
+    // Strip leading "# <brief-path>" H1 (already displayed in .doc-header).
+    text = text.replace(/^#\\s+[^\\n]+\\n+/, "");
+    // Strip trailing Inherited Assumptions / Referenced By sections rendered as interactive link blocks below.
+    text = text.replace(/\\n## (?:Inherited Assumptions|Referenced By)\\n[\\s\\S]*?(?=\\n## |$)/g, "");
+    return text.trim();
+  }
+
+  function renderInlineMd(text, opts = {}) {
+    const { linkUris = null, paneIndex = -1 } = opts;
     let s = esc(text);
     const codes = [];
     s = s.replace(/\`([^\`]+)\`/g, (_, code) => {
       const idx = codes.length;
-      codes.push("<code>" + code + "</code>");
+      const rawUri = code
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'");
+      if (linkUris && linkUris.has(rawUri)) {
+        const kind = targetKindForUri(rawUri);
+        codes.push(
+          '<button class="wiki-link' + (kind === "witness" ? " witness-link" : "") +
+          '" data-open-kind="' + kind + '" data-open-key="' + esc(rawUri) +
+          '" data-from-pane="' + paneIndex + '" title="' + esc(rawUri) + '">' +
+          esc(shortUri(rawUri)) + "</button>"
+        );
+      } else {
+        codes.push("<code>" + code + "</code>");
+      }
       return "\\u0000C" + idx + "\\u0000";
     });
     s = s.replace(/\\[([^\\]]+)\\]\\(([^)]+)\\)/g, (_, label, url) => {
@@ -487,13 +529,14 @@ export const UI_CLIENT_SCRIPT = `
       const ext = href.startsWith("http") ? ' target="_blank" rel="noopener noreferrer"' : "";
       return '<a href="' + esc(href) + '"' + ext + ">" + label + "</a>";
     });
+    s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
     s = s.replace(/\\*\\*([^*]+)\\*\\*/g, "<strong>$1</strong>");
     s = s.replace(/\\*([^*]+)\\*/g, "<em>$1</em>");
     s = s.replace(/\\u0000C(\\d+)\\u0000/g, (_, idx) => codes[Number(idx)] || "");
     return s;
   }
 
-  function renderMarkdown(md) {
+  function renderMarkdown(md, opts = {}) {
     const cleaned = String(md || "").replace(/<!--\\s*\`\`\`brief[\\s\\S]*?\`\`\`\\s*-->/g, "");
     const lines = cleaned.replace(/\\r\\n/g, "\\n").split("\\n");
     const out = [];
@@ -525,7 +568,7 @@ export const UI_CLIENT_SCRIPT = `
       const h = line.match(/^(#{1,4})\\s+(.+)$/);
       if (h) {
         const lvl = h[1].length;
-        out.push("<h" + lvl + ">" + renderInlineMd(h[2].trim()) + "</h" + lvl + ">");
+        out.push("<h" + lvl + ">" + renderInlineMd(h[2].trim(), opts) + "</h" + lvl + ">");
         i++;
         continue;
       }
@@ -542,7 +585,7 @@ export const UI_CLIENT_SCRIPT = `
           buf.push(lines[i].replace(/^>\\s?/, ""));
           i++;
         }
-        out.push("<blockquote>" + buf.map(renderInlineMd).join("<br />") + "</blockquote>");
+        out.push("<blockquote>" + buf.map((l) => renderInlineMd(l, opts)).join("<br />") + "</blockquote>");
         continue;
       }
 
@@ -557,9 +600,9 @@ export const UI_CLIENT_SCRIPT = `
         }
         out.push(
           "<table><thead><tr>" +
-          headers.map((c) => "<th>" + renderInlineMd(c) + "</th>").join("") +
+          headers.map((c) => "<th>" + renderInlineMd(c, opts) + "</th>").join("") +
           "</tr></thead><tbody>" +
-          rows.map((r) => "<tr>" + r.map((c) => "<td>" + renderInlineMd(c) + "</td>").join("") + "</tr>").join("") +
+          rows.map((r) => "<tr>" + r.map((c) => "<td>" + renderInlineMd(c, opts) + "</td>").join("") + "</tr>").join("") +
           "</tbody></table>"
         );
         continue;
@@ -568,7 +611,7 @@ export const UI_CLIENT_SCRIPT = `
       if (/^\\s*[-*+]\\s+/.test(line)) {
         const items = [];
         while (i < lines.length && /^\\s*[-*+]\\s+/.test(lines[i])) {
-          items.push("<li>" + renderInlineMd(lines[i].replace(/^\\s*[-*+]\\s+/, "")) + "</li>");
+          items.push("<li>" + renderInlineMd(lines[i].replace(/^\\s*[-*+]\\s+/, ""), opts) + "</li>");
           i++;
         }
         out.push("<ul>" + items.join("") + "</ul>");
@@ -578,7 +621,7 @@ export const UI_CLIENT_SCRIPT = `
       if (/^\\s*\\d+\\.\\s+/.test(line)) {
         const items = [];
         while (i < lines.length && /^\\s*\\d+\\.\\s+/.test(lines[i])) {
-          items.push("<li>" + renderInlineMd(lines[i].replace(/^\\s*\\d+\\.\\s+/, "")) + "</li>");
+          items.push("<li>" + renderInlineMd(lines[i].replace(/^\\s*\\d+\\.\\s+/, ""), opts) + "</li>");
           i++;
         }
         out.push("<ol>" + items.join("") + "</ol>");
@@ -594,7 +637,7 @@ export const UI_CLIENT_SCRIPT = `
         p.push(lines[i]);
         i++;
       }
-      out.push("<p>" + renderInlineMd(p.join(" ")) + "</p>");
+      out.push("<p>" + renderInlineMd(p.join(" "), opts) + "</p>");
     }
     return out.join("");
   }
@@ -679,10 +722,13 @@ export const UI_CLIENT_SCRIPT = `
     const iconCls = node.assumed ? "assumed" : node.value === "true" ? "ok" : node.value === "false" ? "bad" : "unk";
     const iconChar = node.assumed ? "A" : node.value === "true" ? "✓" : node.value === "false" ? "✗" : "?";
 
-    const cites = (node.cites || []).map((uri) => (
-      '<button class="wiki-link witness-link" data-open-kind="witness" data-open-key="' + esc(uri) +
-      '" data-from-pane="' + paneIndex + '" title="' + esc(uri) + '">' + esc(shortUri(uri)) + "</button>"
-    )).join("");
+    const cites = (node.cites || []).map((uri) => {
+      const kind = targetKindForUri(uri);
+      return (
+        '<button class="wiki-link' + (kind === "witness" ? " witness-link" : "") + '" data-open-kind="' + kind + '" data-open-key="' + esc(uri) +
+        '" data-from-pane="' + paneIndex + '" title="' + esc(uri) + '">' + esc(shortUri(uri)) + "</button>"
+      );
+    }).join("");
 
     const conf = node.oracle && typeof node.oracle.confidence === "number"
       ? '<span class="conf-note" title="Oracle choice: ' + esc(node.oracle.choice || "") +
@@ -729,51 +775,51 @@ export const UI_CLIENT_SCRIPT = `
   function renderOverviewBody(paneIndex) {
     const c = state.status?.counts || {};
     const v = state.status?.verdicts || {};
-    const about = state.about || { claims: [], assumptions: [], drifted_notes: [] };
-    const drifted = about.drifted_notes || [];
+    const about = state.about || { claims: [], assumptions: [], drifted_briefs: [] };
+    const drifted = about.drifted_briefs || [];
     const q = state.overviewFilter.trim().toLowerCase();
 
     const filteredClaims = (about.claims || []).filter((cl) => {
       if (!q) return true;
       return (
         cl.text.toLowerCase().includes(q) ||
-        cl.note_path.toLowerCase().includes(q) ||
+        cl.brief_path.toLowerCase().includes(q) ||
         (cl.cites || []).some((u) => u.toLowerCase().includes(q))
       );
     });
 
     const filteredAssumptions = (about.assumptions || []).filter((a) => {
       if (!q) return true;
-      return a.text.toLowerCase().includes(q) || a.note_path.toLowerCase().includes(q);
+      return a.text.toLowerCase().includes(q) || a.brief_path.toLowerCase().includes(q);
     });
 
-    const mcpUrl = location.origin + "/domains/" + encodeURIComponent(state.space) + "/mcp";
+    const mcpUrl = location.origin + "/tethers/" + encodeURIComponent(state.tether) + "/mcp";
 
-    const pagesOrOnboarding = state.notes.length === 0
+    const pagesOrOnboarding = state.briefs.length === 0
       ? '<div class="midnight-band">' +
-          '<strong>Space "' + esc(state.space) + '" is ready for its first note</strong>' +
-          '<p>Point any MCP agent at this space-pinned endpoint to publish self-verifying briefs.</p>' +
+          '<strong>Tether "' + esc(state.tether) + '" is ready for its first brief</strong>' +
+          '<p>Point any MCP agent at this tether-pinned endpoint to publish self-verifying briefs.</p>' +
           '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
             '<code class="midnight-code">' + esc(mcpUrl) + "</code>" +
             '<button class="btn-primary" data-copy-raw="' + esc(mcpUrl) + '" style="padding:8px 14px;font-size:13px">Copy MCP URL</button>' +
           "</div>" +
         "</div>"
-      : '<div class="section-heading"><span>Pages</span><span class="margin-note">' + state.notes.length + " in this space</span></div>" +
+      : '<div class="section-heading"><span>Briefs</span><span class="margin-note">' + state.briefs.length + " in this tether</span></div>" +
         '<div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-bottom:16px">' +
-        state.notes.map((n) => (
-          '<button class="wiki-link" data-open-kind="note" data-open-key="' + esc(n.path) +
-          '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(n.verdict) + '"></span>' +
-          esc(n.path) + "</button>"
+        state.briefs.map((b) => (
+          '<button class="wiki-link" data-open-kind="brief" data-open-key="' + esc(b.path) +
+          '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(b.verdict) + '"></span>' +
+          esc(b.path) + "</button>"
         )).join("") +
         "</div>";
 
     const driftedBlock = drifted.length > 0
       ? '<div class="callout danger">' +
-          '<div class="callout-title">Drifted notes (' + drifted.length + ")</div>" +
+          '<div class="callout-title">Drifted briefs (' + drifted.length + ")</div>" +
           '<div style="display:flex;flex-direction:column;gap:8px">' +
           drifted.map((d) => (
             '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px">' +
-              '<button class="wiki-link" data-open-kind="note" data-open-key="' + esc(d.path) +
+              '<button class="wiki-link" data-open-kind="brief" data-open-key="' + esc(d.path) +
               '" data-from-pane="' + paneIndex + '">' + esc(d.path) + "</button>" +
               verdictBadge(d.verdict) +
             "</div>"
@@ -783,7 +829,7 @@ export const UI_CLIENT_SCRIPT = `
 
     return (
       '<div class="doc-header">' +
-        '<h1 class="doc-title">' + esc(state.space) + "</h1>" +
+        '<h1 class="doc-title">' + esc(state.tether) + "</h1>" +
         '<p class="doc-subtitle">Live, self-verifying knowledge grounded by <code class="mono">autoground</code>.</p>' +
         '<div class="doc-meta">' +
           (state.engineModel ? '<span class="margin-note">' + esc(state.engineModel) + "</span><span>·</span>" : "") +
@@ -803,7 +849,7 @@ export const UI_CLIENT_SCRIPT = `
       pagesOrOnboarding +
       driftedBlock +
       '<div class="filter-bar">' +
-        '<input id="overview-filter" placeholder="Filter verified claims, notes, or witness URIs…" value="' + esc(state.overviewFilter) + '" />' +
+        '<input id="overview-filter" placeholder="Filter verified claims, briefs, or witness URIs…" value="' + esc(state.overviewFilter) + '" />' +
       "</div>" +
       '<div class="section-heading"><span>Verified claims (' + filteredClaims.length + ')</span><span class="margin-note">Click any link to stack beside →</span></div>' +
       (filteredClaims.length === 0
@@ -815,12 +861,15 @@ export const UI_CLIENT_SCRIPT = `
                 '<div style="flex:1;min-width:0">' +
                   '<div class="claim-text">' + esc(cl.text) + "</div>" +
                   '<div class="claim-meta">' +
-                    '<button class="wiki-link" data-open-kind="note" data-open-key="' + esc(cl.note_path) +
-                    '" data-from-pane="' + paneIndex + '">' + esc(cl.note_path) + "</button>" +
-                    (cl.cites || []).map((u) => (
-                      '<button class="wiki-link witness-link" data-open-kind="witness" data-open-key="' + esc(u) +
-                      '" data-from-pane="' + paneIndex + '" title="' + esc(u) + '">' + esc(shortUri(u)) + "</button>"
-                    )).join("") +
+                    '<button class="wiki-link" data-open-kind="brief" data-open-key="' + esc(cl.brief_path) +
+                    '" data-from-pane="' + paneIndex + '">' + esc(cl.brief_path) + "</button>" +
+                    (cl.cites || []).map((u) => {
+                      const kind = targetKindForUri(u);
+                      return (
+                        '<button class="wiki-link' + (kind === "witness" ? " witness-link" : "") + '" data-open-kind="' + kind + '" data-open-key="' + esc(u) +
+                        '" data-from-pane="' + paneIndex + '" title="' + esc(u) + '">' + esc(shortUri(u)) + "</button>"
+                      );
+                    }).join("") +
                     (cl.oracle ? '<span class="conf-note">' + Math.round(Number(cl.oracle.confidence) * 100) + "% conf</span>" : "") +
                   "</div>" +
                 "</div>" +
@@ -832,8 +881,9 @@ export const UI_CLIENT_SCRIPT = `
             '<div class="callout-title"><mark>Explicit assumptions</mark> <span class="margin-note">(' + filteredAssumptions.length + ")</span></div>" +
             '<ol class="assumption-list">' +
             filteredAssumptions.map((a) => (
-              "<li>" + esc(a.text) + ' <button class="wiki-link" style="margin-left:6px" data-open-kind="note" data-open-key="' +
-              esc(a.note_path) + '" data-from-pane="' + paneIndex + '">' + esc(a.note_path) + "</button></li>"
+              "<li>" + esc(a.text) + ' <button class="wiki-link" style="margin-left:6px" data-open-kind="brief" data-open-key="' +
+              esc(a.brief_path) + '" data-from-pane="' + paneIndex + '">' + esc(a.brief_path) + "</button>" +
+              (a.from_brief ? ' <span class="margin-note">(via ' + esc(a.from_brief) + ")</span>" : "") + "</li>"
             )).join("") +
             "</ol>" +
           "</div>"
@@ -841,65 +891,60 @@ export const UI_CLIENT_SCRIPT = `
     );
   }
 
-  /* ── Render Note Pane ───────────────────────────────────────────────── */
+  /* ── Render Brief Pane ──────────────────────────────────────────────── */
 
-  function findRelatedNotes(notePath, edges) {
+  function findRelatedBriefs(briefPath, edges) {
     if (!edges.length || !state.about?.claims) return [];
     const edgeSet = new Set(edges);
     const counts = new Map();
     for (const cl of state.about.claims) {
-      if (cl.note_path === notePath) continue;
+      if (cl.brief_path === briefPath) continue;
       let overlap = 0;
       for (const u of cl.cites || []) {
         if (edgeSet.has(u)) overlap++;
       }
       if (overlap > 0) {
-        counts.set(cl.note_path, (counts.get(cl.note_path) || 0) + overlap);
+        counts.set(cl.brief_path, (counts.get(cl.brief_path) || 0) + overlap);
       }
     }
     return [...counts.entries()]
       .sort((a, b) => b[1] - a[1])
       .slice(0, 8)
-      .map(([path]) => state.notes.find((n) => n.path === path) || { path, verdict: "true" });
+      .map(([path]) => state.briefs.find((b) => b.path === path) || { path, verdict: "true" });
   }
 
-  function renderNoteBody(pane, paneIndex) {
+  function renderBriefBody(pane, paneIndex) {
     if (pane.loading) {
-      return '<div class="skeleton"><span class="spinner"></span><span>Fetching and verifying note live…</span></div>';
+      return '<div class="skeleton"><span class="spinner"></span><span>Fetching and verifying brief live…</span></div>';
     }
     if (pane.error) {
-      return '<div class="callout danger"><div class="callout-title">Could not load note</div><div>' + esc(pane.error) + "</div></div>";
+      return '<div class="callout danger"><div class="callout-title">Could not load brief</div><div>' + esc(pane.error) + "</div></div>";
     }
-    const detail = state.noteCache.get(pane.key);
+    const detail = state.briefCache.get(pane.key);
     if (!detail) {
       return '<div class="skeleton"><span class="spinner"></span><span>Loading…</span></div>';
     }
 
-    const note = detail.note || {};
+    const brief = detail.brief || {};
     const check = detail.latest_check;
     const report = check?.report || null;
     const edges = detail.edges || [];
-    const isMd = Boolean(note.is_markdown || pane.key.endsWith(".md"));
-    const title = isMd ? extractMarkdownTitle(detail.source, pane.key) : basename(pane.key);
+    const citingBriefs = detail.citing_briefs || [];
+    const inheritedAssumptions = detail.inherited_assumptions || [];
+    const title = basename(pane.key);
+    const parentDir = dirname(pane.key);
     const allClaims = report?.claims || [];
     const claims = allClaims.filter((c) => !c.assumed);
     const assumptions = report?.assumptions?.length
       ? report.assumptions
       : allClaims.filter((c) => c.assumed).map((c) => c.text || c.expanded || "");
-    const scoreStr = check ? check.verified_claims + "/" + check.total_claims : "";
 
     const headerHtml =
       '<div class="doc-header">' +
+        (parentDir ? '<div class="doc-eyebrow">' + esc(parentDir.replace(/\\//g, " / ")) + "</div>" : "") +
         '<h1 class="doc-title">' + esc(title) + "</h1>" +
-        '<div class="doc-meta">' +
-          verdictBadge(note.verdict || "unchecked", scoreStr) +
-          '<span class="mono">' + esc(pane.key) + "</span>" +
-          (note.namespace ? '<span class="margin-note">ns ' + esc(note.namespace) + "</span>" : "") +
-          (note.content_sha256 ? '<span class="mono muted">sha ' + esc(note.content_sha256.slice(0, 8)) + "</span>" : "") +
-          (check ? '<span class="margin-note">checked ' + esc(relTime(check.checked_at)) + " · " + check.duration_ms + "ms</span>" : "") +
-        "</div>" +
         '<div class="seg-tabs">' +
-          '<button class="seg-tab' + (pane.tab === "wiki" ? " active" : "") + '" data-pane-tab="wiki" data-pane-id="' + pane.id + '">Wiki</button>' +
+          '<button class="seg-tab' + (pane.tab === "wiki" ? " active" : "") + '" data-pane-tab="wiki" data-pane-id="' + pane.id + '">Brief</button>' +
           '<button class="seg-tab' + (pane.tab === "proof" ? " active" : "") + '" data-pane-tab="proof" data-pane-id="' + pane.id + '">Proof tree (' + claims.length + ")</button>" +
           '<button class="seg-tab' + (pane.tab === "source" ? " active" : "") + '" data-pane-tab="source" data-pane-id="' + pane.id + '">Source</button>' +
           '<button class="seg-tab' + (pane.tab === "history" ? " active" : "") + '" data-pane-tab="history" data-pane-id="' + pane.id + '">History</button>' +
@@ -910,13 +955,13 @@ export const UI_CLIENT_SCRIPT = `
 
     if (pane.tab === "source") {
       contentHtml = renderCodeBlock(detail.source || "", {
-        isBrief: !isMd,
+        isBrief: true,
         label: pane.key,
       });
     } else if (pane.tab === "history") {
       const hist = state.checksCache.get(pane.key);
       if (!hist) {
-        ensureNoteChecks(pane);
+        ensureBriefChecks(pane);
         contentHtml = '<div class="skeleton"><span class="spinner"></span><span>Loading verification history…</span></div>';
       } else if (hist.error) {
         contentHtml = '<div class="callout danger">' + esc(hist.error) + "</div>";
@@ -929,7 +974,7 @@ export const UI_CLIENT_SCRIPT = `
             '<div class="history-item">' +
               '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
                 verdictBadge(h.verdict, h.verified_claims + "/" + h.total_claims) +
-                '<span class="mono muted">sha ' + esc((h.note_sha256 || "").slice(0, 8)) + "</span>" +
+                '<span class="mono muted">sha ' + esc((h.brief_sha256 || "").slice(0, 8)) + "</span>" +
               "</div>" +
               '<div class="margin-note">' +
                 esc(new Date(h.checked_at).toLocaleString()) + " · " + h.duration_ms + "ms" +
@@ -951,7 +996,7 @@ export const UI_CLIENT_SCRIPT = `
             : "") +
         "</div>" +
         (claims.length === 0
-          ? '<div class="muted">No checked claims in this note.</div>'
+          ? '<div class="muted">No checked claims in this brief.</div>'
           : '<div class="outliner">' + claims.map((c) => renderClaimNode(c, paneIndex, 0, nested)).join("") + "</div>") +
         (assumptions.length > 0
           ? '<div class="callout assumptions" style="margin-top:20px">' +
@@ -963,43 +1008,46 @@ export const UI_CLIENT_SCRIPT = `
           : "");
     } else {
       const parts = [];
-      if (isMd && detail.source) {
-        parts.push('<div class="prose">' + renderMarkdown(detail.source) + "</div>");
+      if (detail.markdown) {
+        const cleanMd = stripRedundantBriefMd(detail.markdown);
+        const linkUris = new Set(edges);
+        parts.push('<div class="prose">' + renderMarkdown(cleanMd, { linkUris, paneIndex }) + "</div>");
       }
-      if (assumptions.length > 0) {
+      if (inheritedAssumptions.length > 0) {
         parts.push(
           '<div class="callout assumptions">' +
-            '<div class="callout-title"><mark>Explicit assumptions</mark> <span class="margin-note">(' + assumptions.length + ")</span></div>" +
+            '<div class="callout-title"><mark>Inherited assumptions</mark> <span class="margin-note">(' + inheritedAssumptions.length + ")</span></div>" +
             '<ol class="assumption-list">' +
-            assumptions.map((a) => "<li>" + esc(a) + "</li>").join("") +
+            inheritedAssumptions.map((a) => (
+              "<li>" + esc(a.text) + ' <button class="wiki-link" style="margin-left:6px" data-open-kind="brief" data-open-key="' +
+              esc(a.from_brief) + '" data-from-pane="' + paneIndex + '">' + esc(a.from_brief) + "</button></li>"
+            )).join("") +
             "</ol>" +
           "</div>"
         );
       }
-      if (claims.length > 0) {
-        const nested = hasNestedProofs(claims);
-        parts.push(
-          '<div class="section-heading">' +
-            '<span>' + (nested ? "Verified claims &amp; proofs" : "Verified claims") + " (" + claims.length + ")</span>" +
-            (nested
-              ? '<span style="display:flex;gap:6px">' +
-                  '<button class="btn-subtle" data-expand-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Expand proofs</button>' +
-                  '<button class="btn-subtle" data-collapse-all="' + pane.id + '" style="padding:3px 9px;font-size:12px">Collapse proofs</button>' +
-                "</span>"
-              : "") +
-          "</div>" +
-          '<div class="outliner">' + claims.map((c) => renderClaimNode(c, paneIndex, 0, nested)).join("") + "</div>"
-        );
-      }
 
-      const related = findRelatedNotes(pane.key, edges);
+      const related = findRelatedBriefs(pane.key, edges);
       const witnessMetaMap = new Map(state.witnesses.map((w) => [w.uri, w]));
+      const briefMetaMap = new Map(state.briefs.map((b) => [b.path, b]));
       parts.push(
         WAVY_DIVIDER +
-        '<div class="section-heading" style="margin-top:0"><span>Cited witnesses (' + edges.length + ')</span><span class="margin-note">Opens beside this sheet →</span></div>' +
+        '<div class="section-heading" style="margin-top:0"><span>Cited sources (' + edges.length + ')</span><span class="margin-note">Opens beside this sheet →</span></div>' +
         (edges.length === 0
-          ? '<div class="muted" style="font-size:14px">No external witnesses cited.</div>'
+          ? '<div class="muted" style="font-size:14px">No witnesses or briefs cited.</div>'
           : edges.map((uri) => {
+              const bm = briefMetaMap.get(uri);
+              if (bm) {
+                return (
+                  '<div class="ref-row">' +
+                    '<div class="ref-row-head">' +
+                      '<button class="wiki-link" data-open-kind="brief" data-open-key="' + esc(uri) +
+                      '" data-from-pane="' + paneIndex + '" title="' + esc(uri) + '"><span class="dot ' + verdictClass(bm.verdict) + '"></span>' + esc(uri) + "</button>" +
+                      '<span class="margin-note">brief · ' + esc(bm.verdict || "unchecked") + "</span>" +
+                    "</div>" +
+                  "</div>"
+                );
+              }
               const wm = witnessMetaMap.get(uri);
               return (
                 '<div class="ref-row">' +
@@ -1011,13 +1059,26 @@ export const UI_CLIENT_SCRIPT = `
                 "</div>"
               );
             }).join("")) +
-        (related.length > 0
-          ? '<div class="section-heading"><span>Related notes</span><span class="margin-note">sharing witnesses</span></div>' +
+        (citingBriefs.length > 0
+          ? '<div class="section-heading"><span>Referenced by (' + citingBriefs.length + ')</span><span class="margin-note">citing this brief</span></div>' +
             '<div style="display:flex;flex-wrap:wrap;gap:10px 18px">' +
-            related.map((rn) => (
-              '<button class="wiki-link" data-open-kind="note" data-open-key="' + esc(rn.path) +
-              '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(rn.verdict) + '"></span>' +
-              esc(rn.path) + "</button>"
+            citingBriefs.map((bp) => {
+              const bm = briefMetaMap.get(bp);
+              return (
+                '<button class="wiki-link" data-open-kind="brief" data-open-key="' + esc(bp) +
+                '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(bm?.verdict || "unchecked") + '"></span>' +
+                esc(bp) + "</button>"
+              );
+            }).join("") +
+            "</div>"
+          : "") +
+        (related.length > 0
+          ? '<div class="section-heading"><span>Related briefs</span><span class="margin-note">sharing sources</span></div>' +
+            '<div style="display:flex;flex-wrap:wrap;gap:10px 18px">' +
+            related.map((rb) => (
+              '<button class="wiki-link" data-open-kind="brief" data-open-key="' + esc(rb.path) +
+              '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(rb.verdict) + '"></span>' +
+              esc(rb.path) + "</button>"
             )).join("") +
             "</div>"
           : "")
@@ -1046,8 +1107,8 @@ export const UI_CLIENT_SCRIPT = `
     const isUrl = pane.key.startsWith("https://") || pane.key.startsWith("http://");
     const claims = w.about?.claims || [];
     const assumptions = w.about?.assumptions || [];
-    const drifted = w.about?.drifted_notes || [];
-    const citingNotes = w.citingNotes || [];
+    const drifted = w.about?.drifted_briefs || [];
+    const citingBriefs = w.citingBriefs || [];
 
     const headerHtml =
       '<div class="doc-header">' +
@@ -1070,20 +1131,20 @@ export const UI_CLIENT_SCRIPT = `
       "</div>";
 
     const backlinksHtml =
-      '<div class="section-heading" style="margin-top:0"><span>Linked references</span><span class="margin-note">' + citingNotes.length + " notes · " + claims.length + " verified claims</span></div>" +
-      (citingNotes.length > 0
+      '<div class="section-heading" style="margin-top:0"><span>Linked references</span><span class="margin-note">' + citingBriefs.length + " briefs · " + claims.length + " verified claims</span></div>" +
+      (citingBriefs.length > 0
         ? '<div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-bottom:14px">' +
-          citingNotes.map((n) => (
-            '<button class="wiki-link" data-open-kind="note" data-open-key="' + esc(n.path) +
-            '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(n.verdict) + '"></span>' +
-            esc(n.path) + "</button>"
+          citingBriefs.map((b) => (
+            '<button class="wiki-link" data-open-kind="brief" data-open-key="' + esc(b.path) +
+            '" data-from-pane="' + paneIndex + '"><span class="dot ' + verdictClass(b.verdict) + '"></span>' +
+            esc(b.path) + "</button>"
           )).join("") +
           "</div>"
-        : '<div class="muted" style="margin-bottom:12px;font-size:14px">No notes currently cite this witness.</div>') +
+        : '<div class="muted" style="margin-bottom:12px;font-size:14px">No briefs currently cite this witness.</div>') +
       (drifted.length > 0
-        ? '<div class="callout danger"><div class="callout-title">Drifted citing notes (' + drifted.length + ")</div>" +
+        ? '<div class="callout danger"><div class="callout-title">Drifted citing briefs (' + drifted.length + ")</div>" +
           drifted.map((d) => (
-            '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0"><button class="wiki-link" data-open-kind="note" data-open-key="' + esc(d.path) +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0"><button class="wiki-link" data-open-kind="brief" data-open-key="' + esc(d.path) +
             '" data-from-pane="' + paneIndex + '">' + esc(d.path) + "</button>" + verdictBadge(d.verdict) + "</div>"
           )).join("") + "</div>"
         : "") +
@@ -1094,8 +1155,8 @@ export const UI_CLIENT_SCRIPT = `
             '<div style="flex:1;min-width:0">' +
               '<div class="claim-text">' + esc(cl.text) + "</div>" +
               '<div class="claim-meta">' +
-                '<button class="wiki-link" data-open-kind="note" data-open-key="' + esc(cl.note_path) +
-                '" data-from-pane="' + paneIndex + '">' + esc(cl.note_path) + "</button>" +
+                '<button class="wiki-link" data-open-kind="brief" data-open-key="' + esc(cl.brief_path) +
+                '" data-from-pane="' + paneIndex + '">' + esc(cl.brief_path) + "</button>" +
                 (cl.oracle ? '<span class="conf-note">' + Math.round(Number(cl.oracle.confidence) * 100) + "% conf</span>" : "") +
               "</div>" +
             "</div>" +
@@ -1105,7 +1166,7 @@ export const UI_CLIENT_SCRIPT = `
       (assumptions.length > 0
         ? '<div class="callout assumptions"><div class="callout-title"><mark>Assumptions</mark> <span class="margin-note">(' + assumptions.length + ")</span></div>" +
           '<ol class="assumption-list">' +
-          assumptions.map((a) => "<li>" + esc(a.text) + ' <span class="margin-note">(' + esc(a.note_path) + ")</span></li>").join("") +
+          assumptions.map((a) => "<li>" + esc(a.text) + ' <span class="margin-note">(' + esc(a.brief_path) + ")</span></li>").join("") +
           "</ol></div>"
         : "");
 
@@ -1130,26 +1191,42 @@ export const UI_CLIENT_SCRIPT = `
   /* ── Render Single Pane Shell ───────────────────────────────────────── */
 
   function paneTitle(pane) {
-    if (pane.kind === "overview") return state.space;
-    if (pane.kind === "note") return basename(pane.key);
+    if (pane.kind === "overview") return state.tether;
+    if (pane.kind === "brief") return trailLabel(pane.key);
     return basename(pane.key) || shortUri(pane.key);
   }
 
   function renderPaneHtml(pane, index) {
     const bodyHtml =
       pane.kind === "overview" ? renderOverviewBody(index) :
-      pane.kind === "note" ? renderNoteBody(pane, index) :
+      pane.kind === "brief" ? renderBriefBody(pane, index) :
       renderWitnessBody(pane, index);
 
-    const kindLabel = pane.kind === "overview" ? "space" : pane.kind === "note" ? "note" : "witness";
-    const crumb = pane.kind === "overview" ? state.space : pane.key;
+    const kindLabel = pane.kind === "overview" ? "tether" : pane.kind === "brief" ? "brief" : "witness";
+    let headMetaHtml = "";
+    if (pane.kind === "brief") {
+      const detail = state.briefCache.get(pane.key);
+      const brief = detail?.brief || state.briefs.find((b) => b.path === pane.key);
+      const check = detail?.latest_check;
+      const scoreStr = check ? check.verified_claims + "/" + check.total_claims : "";
+      if (brief) {
+        const metaParts = [];
+        if (brief.content_sha256) metaParts.push(brief.content_sha256.slice(0, 8));
+        if (check) metaParts.push("checked " + relTime(check.checked_at) + " · " + check.duration_ms + "ms");
+        headMetaHtml =
+          verdictBadge(brief.verdict || "unchecked", scoreStr) +
+          (metaParts.length > 0 ? '<span class="pane-head-meta">' + esc(metaParts.join(" · ")) + "</span>" : "");
+      }
+    } else if (pane.kind === "overview") {
+      headMetaHtml = '<span class="pane-head-meta">' + esc(state.tether) + "</span>";
+    }
 
     return (
       '<article class="pane" data-pane-id="' + pane.id + '">' +
         '<div class="pane-head">' +
           '<div class="pane-head-left">' +
             '<span class="pane-kind ' + pane.kind + '">' + kindLabel + "</span>" +
-            '<span class="pane-crumb mono" title="' + esc(crumb) + '">' + esc(crumb) + "</span>" +
+            headMetaHtml +
           "</div>" +
           '<div class="pane-head-actions">' +
             (pane.kind !== "overview" ? '<button class="icon-btn" data-refresh-pane="' + pane.id + '" title="Refresh live">↻</button>' : "") +
@@ -1188,7 +1265,7 @@ export const UI_CLIENT_SCRIPT = `
       lineup.innerHTML =
         '<div class="center-card">' +
           '<h2>Unlock ⊩ tether</h2>' +
-          '<p>This space requires a bearer <code>AUTH_TOKEN</code>. It stays only in this tab\\'s <code>sessionStorage</code>.</p>' +
+          '<p>This tether requires a bearer <code>AUTH_TOKEN</code>. It stays only in this tab\\'s <code>sessionStorage</code>.</p>' +
           '<form class="auth-form" id="auth-gate-form">' +
             '<input id="auth-gate-input" type="password" placeholder="Bearer AUTH_TOKEN" value="' + esc(state.token) + '" autofocus />' +
             '<button type="submit" class="btn-primary">Unlock</button>' +
@@ -1201,7 +1278,7 @@ export const UI_CLIENT_SCRIPT = `
           const val = ($("auth-gate-input")?.value || "").trim();
           state.token = val;
           sessionStorage.setItem("tether_token", val);
-          loadSpace(state.space, true);
+          loadTether(state.tether, true);
         });
       }
       return;
@@ -1311,25 +1388,25 @@ export const UI_CLIENT_SCRIPT = `
     }
   }
 
-  /* ── Render Sidebar (Page Tree + Witnesses) ─────────────────────────── */
+  /* ── Render Sidebar (Brief Tree + Witnesses) ────────────────────────── */
 
-  function buildNoteTree(notes) {
+  function buildBriefTree(briefs) {
     const root = { dirs: new Map(), files: [] };
-    for (const n of notes) {
-      const parts = n.path.split("/");
+    for (const b of briefs) {
+      const parts = b.path.split("/");
       let node = root;
       for (let i = 0; i < parts.length - 1; i++) {
         const seg = parts[i];
         if (!node.dirs.has(seg)) node.dirs.set(seg, { dirs: new Map(), files: [] });
         node = node.dirs.get(seg);
       }
-      node.files.push(n);
+      node.files.push(b);
     }
     return root;
   }
 
   function renderSidebarTree(node) {
-    const openKeys = new Set(state.panes.filter((p) => p.kind === "note").map((p) => p.key));
+    const openKeys = new Set(state.panes.filter((p) => p.kind === "brief").map((p) => p.key));
     let html = "";
     const dirs = [...node.dirs.entries()].sort((a, b) => a[0].localeCompare(b[0]));
     for (const [dir, child] of dirs) {
@@ -1339,15 +1416,15 @@ export const UI_CLIENT_SCRIPT = `
           '<div class="tree-children">' + renderSidebarTree(child) + "</div>" +
         "</details>";
     }
-    for (const n of node.files) {
-      const active = openKeys.has(n.path);
-      const name = basename(n.path);
+    for (const b of node.files) {
+      const active = openKeys.has(b.path);
+      const name = basename(b.path);
       html +=
-        '<div class="nav-item' + (active ? " active" : "") + '" data-side-kind="note" data-side-key="' + esc(n.path) + '" role="button" tabindex="0">' +
-          '<span class="dot ' + verdictClass(n.verdict) + '" title="' + esc(n.verdict || "unchecked") + '"></span>' +
-          '<span class="nav-label" title="' + esc(n.path) + '">' + esc(name) + "</span>" +
-          '<span class="nav-meta">' + (n.claim_count ?? 0) + "</span>" +
-          '<button class="nav-split-btn" data-side-split="note" data-side-key="' + esc(n.path) + '" title="Stack beside">+</button>' +
+        '<div class="nav-item' + (active ? " active" : "") + '" data-side-kind="brief" data-side-key="' + esc(b.path) + '" role="button" tabindex="0">' +
+          '<span class="dot ' + verdictClass(b.verdict) + '" title="' + esc(b.verdict || "unchecked") + '"></span>' +
+          '<span class="nav-label" title="' + esc(b.path) + '">' + esc(name) + "</span>" +
+          '<span class="nav-meta">' + (b.claim_count ?? 0) + "</span>" +
+          '<button class="nav-split-btn" data-side-split="brief" data-side-key="' + esc(b.path) + '" title="Stack beside">+</button>' +
         "</div>";
     }
     return html;
@@ -1357,7 +1434,7 @@ export const UI_CLIENT_SCRIPT = `
     $("sidebar").classList.toggle("collapsed", state.sidebarCollapsed);
 
     const overviewOpen = state.panes.some((p) => p.kind === "overview");
-    const driftedCount = state.notes.filter((n) => n.drifted || n.verdict === "false").length;
+    const driftedCount = state.briefs.filter((b) => b.drifted || b.verdict === "false").length;
 
     const wf = state.witnessFilter.trim().toLowerCase();
     const visibleWitnesses = state.witnesses.filter((w) => !wf || w.uri.toLowerCase().includes(wf));
@@ -1367,15 +1444,15 @@ export const UI_CLIENT_SCRIPT = `
     navEl.innerHTML =
       '<div class="nav-section">' +
         '<div class="nav-item' + (overviewOpen ? " active" : "") + '" data-side-kind="overview" data-side-key="" role="button" tabindex="0">' +
-          '<span>⌂</span><span class="nav-label">Space overview</span>' +
+          '<span>⌂</span><span class="nav-label">Tether overview</span>' +
           (driftedCount > 0 ? '<span class="badge bad" style="padding:2px 8px;font-size:11px">' + driftedCount + "</span>" : "") +
         "</div>" +
       "</div>" +
       '<div class="nav-section">' +
-        '<div class="nav-section-head"><span>Pages</span><span class="nav-section-count">' + state.notes.length + "</span></div>" +
-        (state.notes.length === 0
-          ? '<div class="margin-note" style="padding:4px 10px">No notes yet</div>'
-          : renderSidebarTree(buildNoteTree(state.notes))) +
+        '<div class="nav-section-head"><span>Briefs</span><span class="nav-section-count">' + state.briefs.length + "</span></div>" +
+        (state.briefs.length === 0
+          ? '<div class="margin-note" style="padding:4px 10px">No briefs yet</div>'
+          : renderSidebarTree(buildBriefTree(state.briefs))) +
       "</div>" +
       '<div class="nav-section">' +
         '<div class="nav-section-head"><span>Witnesses</span><span class="nav-section-count">' + state.witnesses.length + "</span></div>" +
@@ -1489,17 +1566,17 @@ export const UI_CLIENT_SCRIPT = `
     const q = query.trim().toLowerCase();
     const groups = [];
 
-    const noteItems = state.notes
-      .filter((n) => !q || n.path.toLowerCase().includes(q) || (n.namespace || "").toLowerCase().includes(q))
+    const briefItems = state.briefs
+      .filter((b) => !q || b.path.toLowerCase().includes(q) || (b.namespace || "").toLowerCase().includes(q))
       .slice(0, 12)
-      .map((n) => ({
-        kind: "note",
-        key: n.path,
-        title: n.path,
-        badge: n.verdict || "unchecked",
+      .map((b) => ({
+        kind: "brief",
+        key: b.path,
+        title: b.path,
+        badge: b.verdict || "unchecked",
         icon: "▤",
       }));
-    if (noteItems.length) groups.push({ label: "Pages", items: noteItems });
+    if (briefItems.length) groups.push({ label: "Briefs", items: briefItems });
 
     const witnessItems = state.witnesses
       .filter((w) => !q || w.uri.toLowerCase().includes(q))
@@ -1514,20 +1591,21 @@ export const UI_CLIENT_SCRIPT = `
     if (witnessItems.length) groups.push({ label: "Witnesses", items: witnessItems });
 
     const claimItems = (state.about?.claims || [])
-      .filter((cl) => q && (cl.text.toLowerCase().includes(q) || cl.note_path.toLowerCase().includes(q)))
+      .filter((cl) => q && (cl.text.toLowerCase().includes(q) || cl.brief_path.toLowerCase().includes(q)))
       .slice(0, 8)
       .map((cl) => ({
-        kind: "note",
-        key: cl.note_path,
+        kind: "brief",
+        key: cl.brief_path,
         title: cl.text,
-        badge: basename(cl.note_path),
+        badge: basename(cl.brief_path),
         icon: "✓",
       }));
     if (claimItems.length) groups.push({ label: "Verified claims", items: claimItems });
 
     const actions = [
-      { kind: "action", key: "overview", title: "Go to space overview", badge: state.space, icon: "⌂" },
-      { kind: "action", key: "reload", title: "Reload space data", badge: "↻", icon: "↻" },
+      { kind: "action", key: "overview", title: "Go to tether overview", badge: state.tether, icon: "⌂" },
+      { kind: "action", key: "export", title: "Export tether as .zip", badge: "↓", icon: "↓" },
+      { kind: "action", key: "reload", title: "Reload tether data", badge: "↻", icon: "↻" },
       { kind: "action", key: "theme", title: "Cycle theme (Auto / Light / Dark)", badge: "◐", icon: "◐" },
     ].filter((a) => !q || a.title.toLowerCase().includes(q));
     if (actions.length) groups.push({ label: "Actions", items: actions });
@@ -1556,7 +1634,8 @@ export const UI_CLIENT_SCRIPT = `
     if (!item) return;
     if (item.kind === "action") {
       if (item.key === "overview") openPane("overview", "", { replaceAll: !append, append });
-      if (item.key === "reload") loadSpace(state.space, true);
+      if (item.key === "export") exportTether();
+      if (item.key === "reload") loadTether(state.tether, true);
       if (item.key === "theme") cycleTheme();
       return;
     }
@@ -1596,6 +1675,55 @@ export const UI_CLIENT_SCRIPT = `
     });
   }
 
+  let exportingTether = false;
+  async function exportTether() {
+    if (exportingTether) return;
+    exportingTether = true;
+    const btn = $("btn-export-tether");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Exporting…";
+    }
+    toast("Exporting " + state.tether + "…");
+    try {
+      const headers = new Headers();
+      if (state.token) headers.set("authorization", "Bearer " + state.token);
+      const res = await fetch("/tethers/" + encodeURIComponent(state.tether) + "/export", { headers });
+      if (res.status === 401) {
+        state.authLocked = true;
+        renderAll();
+        toast("Enter AUTH_TOKEN to export");
+        return;
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "HTTP " + res.status);
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get("content-disposition") || "";
+      const match = cd.match(/filename="([^"]+)"/i);
+      const safeTether = state.tether.replace(/[^a-zA-Z0-9._-]+/g, "-") || "tether";
+      const filename = match ? match[1] : "tether-" + safeTether + ".zip";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast("Downloaded " + filename);
+    } catch (err) {
+      toast("Export failed: " + (err && err.message ? err.message : String(err)));
+    } finally {
+      exportingTether = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Export .zip";
+      }
+    }
+  }
+
   /* ── Global Wiring & Keyboard Shortcuts ─────────────────────────────── */
 
   $("btn-toggle-sidebar").addEventListener("click", () => {
@@ -1605,7 +1733,8 @@ export const UI_CLIENT_SCRIPT = `
 
   $("btn-quick-find").addEventListener("click", openCmd);
   $("btn-theme").addEventListener("click", cycleTheme);
-  $("btn-refresh-space").addEventListener("click", () => loadSpace(state.space, true));
+  $("btn-refresh-tether").addEventListener("click", () => loadTether(state.tether, true));
+  $("btn-export-tether").addEventListener("click", exportTether);
   $("btn-layout").addEventListener("click", () => {
     state.singleMode = !state.singleMode;
     if (state.singleMode && state.panes.length > 1) {
@@ -1631,10 +1760,10 @@ export const UI_CLIENT_SCRIPT = `
     renderLineup();
   });
 
-  $("space-form").addEventListener("submit", (e) => {
+  $("tether-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    const next = $("space-input").value.trim();
-    if (next) loadSpace(next, false);
+    const next = $("tether-input").value.trim();
+    if (next) loadTether(next, false);
   });
 
   $("cmd-backdrop").addEventListener("click", (e) => {
@@ -1709,9 +1838,9 @@ export const UI_CLIENT_SCRIPT = `
         state.authLocked = true;
         renderAll();
       } else {
-        loadSpace(state.space, true);
+        loadTether(state.tether, true);
       }
     })
-    .catch(() => loadSpace(state.space, true));
+    .catch(() => loadTether(state.tether, true));
 })();
 `;

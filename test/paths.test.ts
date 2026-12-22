@@ -1,32 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { decodeUrlNotePath, normalizeDirPrefix, normalizeNotePath } from "../src/paths";
+import { decodeUrlBriefPath, normalizeBriefPath, normalizeDirPrefix } from "../src/paths";
 
-describe("normalizeNotePath", () => {
-  it("normalizes leading and repeated slashes", () => {
-    expect(normalizeNotePath("/architecture//auth/oauth.brief")).toBe("architecture/auth/oauth.brief");
-    expect(normalizeNotePath("  README.md  ")).toBe("README.md");
+describe("normalizeBriefPath", () => {
+  it("normalizes leading and repeated slashes for extensionless brief paths", () => {
+    expect(normalizeBriefPath("/architecture//auth/oauth")).toBe("architecture/auth/oauth");
+    expect(normalizeBriefPath("  release/notes  ")).toBe("release/notes");
+    expect(normalizeBriefPath("releases/v2.0")).toBe("releases/v2.0");
   });
 
-  it("rejects empty, trailing slash, traversal, control chars, and /checks paths", () => {
+  it("rejects empty, trailing slash, traversal, control chars, /checks, and .brief/.md extensions", () => {
     for (const bad of [
       "",
       "   ",
       "/",
       "architecture/",
-      "../escape.brief",
-      "a/../b.brief",
-      "./local.brief",
-      "a/./b.brief",
-      "bad\x00path.brief",
+      "../escape",
+      "a/../b",
+      "./local",
+      "a/./b",
+      "bad\x00path",
       "checks",
       "foo/checks",
+      "release/notes.brief",
+      "release/notes.BRIEF",
+      "release/notes.md",
+      "release/notes.markdown",
     ]) {
-      expect(() => normalizeNotePath(bad), `expected reject for ${JSON.stringify(bad)}`).toThrow();
+      expect(() => normalizeBriefPath(bad), `expected reject for ${JSON.stringify(bad)}`).toThrow();
     }
-  });
-
-  it("allows files containing checks with an extension", () => {
-    expect(normalizeNotePath("api/checks.md")).toBe("api/checks.md");
   });
 });
 
@@ -45,10 +46,10 @@ describe("normalizeDirPrefix", () => {
   });
 });
 
-describe("decodeUrlNotePath", () => {
+describe("decodeUrlBriefPath", () => {
   it("decodes both multi-segment and percent-encoded paths", () => {
-    expect(decodeUrlNotePath("architecture/auth/oauth.brief")).toBe("architecture/auth/oauth.brief");
-    expect(decodeUrlNotePath("architecture%2Fauth%2Foauth.brief")).toBe("architecture/auth/oauth.brief");
-    expect(decodeUrlNotePath("notes/my%20doc.md")).toBe("notes/my doc.md");
+    expect(decodeUrlBriefPath("architecture/auth/oauth")).toBe("architecture/auth/oauth");
+    expect(decodeUrlBriefPath("architecture%2Fauth%2Foauth")).toBe("architecture/auth/oauth");
+    expect(decodeUrlBriefPath("release/my%20notes")).toBe("release/my notes");
   });
 });

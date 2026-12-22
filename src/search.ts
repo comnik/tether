@@ -1,7 +1,8 @@
+import { extractReportStatements } from "./verbalize";
 import type { ClaimNodeReport } from "./wasm";
 
 export interface SearchDocInput {
-  note_path: string;
+  brief_path: string;
   namespace: string;
   kind: "claim" | "assumption";
   text: string;
@@ -93,50 +94,29 @@ export function buildFts5Query(raw: string): string {
  * so search results mirror tether's live-verified trust boundary.
  */
 export function extractSearchEntries(
-  notePath: string,
+  briefPath: string,
   namespace: string | null,
   report: { claims?: ClaimNodeReport[]; assumptions?: string[] },
   checkedAt: number,
 ): SearchDocInput[] {
   const ns = namespace ?? "";
+  const { verified, assumptions } = extractReportStatements(report);
   const entries: SearchDocInput[] = [];
-  const seenAssumptions = new Set<string>();
 
-  for (const claim of report.claims ?? []) {
-    if (claim.assumed) {
-      const text = (claim.text || claim.expanded || "").trim();
-      if (text && !seenAssumptions.has(text)) {
-        seenAssumptions.add(text);
-        entries.push({
-          note_path: notePath,
-          namespace: ns,
-          kind: "assumption",
-          text,
-          cites: [],
-          checked_at: checkedAt,
-        });
-      }
-      continue;
-    }
-    if (claim.value !== "true") continue;
-    const text = (claim.text || claim.expanded || "").trim();
-    if (!text) continue;
+  for (const stmt of verified) {
     entries.push({
-      note_path: notePath,
+      brief_path: briefPath,
       namespace: ns,
       kind: "claim",
-      text,
-      cites: claim.cites ?? [],
+      text: stmt.text,
+      cites: stmt.cites,
       checked_at: checkedAt,
     });
   }
 
-  for (const raw of report.assumptions ?? []) {
-    const text = raw.trim();
-    if (!text || seenAssumptions.has(text)) continue;
-    seenAssumptions.add(text);
+  for (const text of assumptions) {
     entries.push({
-      note_path: notePath,
+      brief_path: briefPath,
       namespace: ns,
       kind: "assumption",
       text,
