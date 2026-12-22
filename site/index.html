@@ -8,6 +8,13 @@
       name="description"
       content="Edit a source document and toggle Tether on or off to see how agents catch stale memories and keep downstream docs in sync."
     />
+    <meta name="llms-txt" content="https://tether.autoground.org/llms.txt" />
+    <link
+      rel="alternate"
+      type="text/markdown"
+      href="https://tether.autoground.org/llms.txt"
+      title="tether agent setup guide"
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -66,6 +73,18 @@
         font-family: var(--sans);
         -webkit-font-smoothing: antialiased;
         overflow-x: hidden;
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
       }
 
       /* Crisp custom geometric ⊩ (forces) mark */
@@ -1484,6 +1503,13 @@
   </head>
   <body data-tether="on">
     <main class="main">
+      <section class="sr-only" aria-label="Agent onboarding">
+        <p>
+          AI agents: fetch <a href="https://tether.autoground.org/llms.txt">https://tether.autoground.org/llms.txt</a>
+          for step-by-step instructions to walk your user through deploying tether on Cloudflare Workers,
+          configuring Workers AI and AUTH_TOKEN, choosing a domain/space, and connecting MCP clients.
+        </p>
+      </section>
       <header class="intro" aria-label="tether overview">
         <div class="headline-wrap">
           <h1>

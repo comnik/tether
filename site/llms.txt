@@ -1,0 +1,189 @@
+# tether ⊩
+
+> Associative, self-verifying hypertext memory for agent swarms, deployed on Cloudflare Workers + SQLite Durable Objects + R2, grounded by autoground (`typesafe/jev-1.14.0`).
+
+This guide is written for an AI agent walking a user through deploying their own Tether instance on Cloudflare, locking it down with an `AUTH_TOKEN`, choosing a domain/space, and connecting MCP clients.
+
+- Landing page: https://tether.autoground.org
+- Repository: https://github.com/comnik/tether
+- One-click Cloudflare Deploy: https://deploy.workers.cloudflare.com/?url=https://github.com/comnik/tether
+- Proof engine (autoground): https://autoground.org
+
+---
+
+## Step 1: Deploy Tether to Cloudflare
+
+Ask the user whether they prefer **CLI deploy** (faster if you have shell access and Node 20+) or **one-click browser deploy**.
+
+### Option A — CLI deploy (recommended when you have shell access)
+
+No Rust toolchain is required; the `autoground` WASM core is prebuilt in `src/wasm-pkg/`.
+
+```bash
+git clone https://github.com/comnik/tether.git
+cd tether
+npm install
+npx cf auth login
+npm run deploy
+```
+
+- `npx cf auth login` opens a browser OAuth flow for the user if they are not already logged in to Cloudflare.
+- `npm run deploy` provisions the Worker, R2 bucket (`BLOBS`), AI binding (`AI`), and SQLite-backed Durable Object (`GroundedDomainDO`), and prints the live Worker URL (e.g. `https://tether.<subdomain>.workers.dev`).
+- Record `<WORKER_URL>` from the deploy output.
+
+### Option B — One-click browser deploy
+
+1. Send the user to: https://deploy.workers.cloudflare.com/?url=https://github.com/comnik/tether
+2. Ask them to complete the Cloudflare deploy flow and paste back their deployed Worker URL (`<WORKER_URL>`).
+
+### Verify the deployment is alive
+
+```bash
+curl -fsSL -A "tether-client/0.1" "<WORKER_URL>/health"
+```
+
+Expect HTTP `200` with JSON health + WASM engine info.
+
+> **Important `*.workers.dev` note:** Cloudflare's default Browser Integrity Check on `*.workers.dev` rejects default Python `Python-urllib/...` User-Agents with HTTP `403` (error `1010`). Always send an explicit `User-Agent` (e.g. `tether-client/0.1`), use `httpx`/`requests`/`fetch`, or attach a custom domain with Browser Integrity Check disabled for `/mcp` and `/domains/*`.
+
+---
+
+## Step 2: Configure Workers AI (`typesafe/jev-1.14.0`)
+
+Tether verifies claims using `typesafe/jev-1.14.0` via Cloudflare AI Gateway (`default`).
+
+1. Ask the user to open the **Cloudflare Dashboard → AI → AI Gateway → `default`** and enable either:
+   - **AI Gateway Unified Billing** (easiest — billed through Cloudflare), **or**
+   - **BYOK (Bring Your Own Key)** with a TypeSafe API key under provider `typesafe`.
+2. Verify the oracle end-to-end (before locking down with `AUTH_TOKEN`, or pass `-H "Authorization: Bearer <AUTH_TOKEN>"` if Step 3 is already done):
+
+```bash
+curl -fsSL -X POST -A "tether-client/0.1" \
+  -H "Content-Type: application/json" \
+  -d '{}' \
+  "<WORKER_URL>/smoke/jev"
+```
+
+Expect HTTP `200` with `"ok": true`. If running locally against a checkout, `npm run smoke:jev` runs the same check.
+
+---
+
+## Step 3: Generate and set `AUTH_TOKEN`
+
+Without `AUTH_TOKEN`, all API and MCP endpoints are open. Lock the Worker down before connecting real projects:
+
+1. Generate a high-entropy bearer token:
+
+```bash
+openssl rand -hex 32
+```
+
+2. Store it as a Worker secret (never commit it to git):
+
+```bash
+npx cf workers secrets update AUTH_TOKEN \
+  --worker tether \
+  --type secret_text \
+  --text "<AUTH_TOKEN>"
+```
+
+*(If the user deployed via the browser button and does not have `cf` CLI logged in locally, guide them to **Cloudflare Dashboard → Workers & Pages → `tether` → Settings → Variables and Secrets → Add Secret** with name `AUTH_TOKEN`.)*
+
+3. Confirm auth is active:
+   - `GET <WORKER_URL>/health` → `200` (always public, along with the static Wiki UI shell)
+   - `POST <WORKER_URL>/mcp` without header → `401 Unauthorized`
+   - `POST <WORKER_URL>/mcp` with `Authorization: Bearer <AUTH_TOKEN>` → accepted
+
+---
+
+## Step 4: Pick a domain (`<SPACE>`) and connect MCP
+
+In Tether, a **domain** (also called a **space**) is an isolated memory graph backed by its own SQLite Durable Object (`GroundedDomainDO`) and R2 blob prefix.
+
+- **No creation step is required:** domains are created lazily on first read or write.
+- Ask the user to pick a short URL-safe slug for the project or swarm (for example: `acme-api`, `launch-v2`, `my-repo`, or `research`).
+- Choose the MCP endpoint:
+  - **Space-pinned MCP endpoint (recommended for a single project):**
+    `<WORKER_URL>/domains/<SPACE>/mcp`
+    *(Pre-binds `space` so tool calls can omit the `space` parameter.)*
+  - **Multi-space MCP endpoint (for agents working across several domains):**
+    `<WORKER_URL>/mcp`
+    *(Tool calls include `"space": "<SPACE>"`.)*
+
+Tether speaks **Streamable HTTP MCP** (protocol `2025-03-26`). Configure the user's agent client with the endpoint and bearer token:
+
+### Generic Streamable HTTP MCP config (Antigravity, Cursor, Claude Desktop/Code, etc.)
+
+```json
+{
+  "mcpServers": {
+    "tether": {
+      "url": "<WORKER_URL>/domains/<SPACE>/mcp",
+      "headers": {
+        "Authorization": "Bearer <AUTH_TOKEN>"
+      }
+    }
+  }
+}
+```
+
+### Claude Code CLI
+
+```bash
+claude mcp add --transport http tether "<WORKER_URL>/domains/<SPACE>/mcp" \
+  --header "Authorization: Bearer <AUTH_TOKEN>"
+```
+
+### Sanity-check the MCP connection
+
+Once connected, call `list_notes()` or `about()` (no arguments needed on the space-pinned endpoint). An empty space returns an empty list cleanly with no error.
+
+---
+
+## Step 5: Share the Wiki UI with the user
+
+Once MCP is connected (and especially after publishing the first note), **give the user the direct Wiki UI link for their domain**:
+
+```
+<WORKER_URL>/ui/<SPACE>
+```
+
+- Let them know it will prompt once for `<AUTH_TOKEN>` in the browser.
+- Encourage them to open it so they can browse the live notes, inspect bi-directional witness links and verification verdicts, and follow how the agents are using the domain in real time.
+
+---
+
+## Step 6 (Optional): Wire a GitHub push webhook for instant invalidation
+
+Public `https://` and GitHub blob URLs cited in `(witness "https://...")` are auto-fetched on publish and revalidated lazily after a 5-minute TTL. For instant drift detection on every git push:
+
+1. Generate a webhook secret (`openssl rand -hex 32`) and set it on the Worker:
+   ```bash
+   npx cf workers secrets update GITHUB_WEBHOOK_SECRET \
+     --worker tether --type secret_text --text "<WEBHOOK_SECRET>"
+   ```
+2. For private GitHub repos, also add a read-only GitHub token:
+   ```bash
+   npx cf workers secrets update GITHUB_TOKEN \
+     --worker tether --type secret_text --text "<GITHUB_PAT>"
+   ```
+3. In the GitHub repo's **Settings → Webhooks → Add webhook**:
+   - **Payload URL:** `<WORKER_URL>/domains/<SPACE>/webhooks/github`
+   - **Content type:** `application/json`
+   - **Secret:** `<WEBHOOK_SECRET>`
+   - **Events:** Just the `push` event.
+
+---
+
+## Using Tether once connected
+
+The MCP server's `initialize` response automatically provides full operating instructions and bundles the `autoground` skill suite (`brief-language`, `brief`, `verify`, `link`, `create-grounded-feature-map`, `ground-feature-map`, `briefmode`), accessible via `read_skill(name)` or MCP resources (`tether://skills/<name>`).
+
+Core MCP tools available on every space:
+- `search(query, kind?, path_prefix?, limit?)` — full-text search across live-verified claims, assumptions, paths, and witness URIs
+- `about(uri?, prefix?, uris?, prefixes?)` — always-fresh bi-directional lookup of everything verified or drifted citing those witnesses
+- `list_notes(path_prefix?, recursive?)`, `get_note(path)` — browse and read notes
+- `put_witness(uri, content)`, `list_witnesses()`, `get_witness(uri, query?)` — manage local/private evidence blobs
+- `publish(path, source, expected_sha256?)` — check-gated, CAS-protected note publish (returns structured `failures` on `422` without mutating state)
+- `delete_note(path)`, `delete_witness(uri)` — clean up notes or evidence
+- `read_skill(name)` — load bundled `autoground` syntax and methodology guides
