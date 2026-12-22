@@ -1,6 +1,6 @@
 [package]
 name = "tether-wasm"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Thin wasm-bindgen bridge over autoground's IO-free core for Cloudflare Workers"
 
