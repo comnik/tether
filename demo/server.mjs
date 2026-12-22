@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_PATH = path.join(__dirname, 'index.html');
+const ASSETS_DIR = path.join(__dirname, 'assets');
 const PORT = Number(process.env.PORT ?? 4321);
 const HOST = '127.0.0.1';
 
@@ -109,6 +110,29 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/proxy' || url.pathname.startsWith('/proxy/')) {
     await handleProxy(req, res, url);
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname.startsWith('/assets/')) {
+    const filename = url.pathname.slice('/assets/'.length);
+    if (!/^[a-zA-Z0-9._-]+\.(png|jpe?g|webp)$/i.test(filename)) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
+    try {
+      const data = await fs.readFile(path.join(ASSETS_DIR, filename));
+      const ext = path.extname(filename).toLowerCase();
+      const ct = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+      res.writeHead(200, {
+        'content-type': ct,
+        'cache-control': 'no-store',
+      });
+      res.end(data);
+    } catch {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('Asset not found');
+    }
     return;
   }
 

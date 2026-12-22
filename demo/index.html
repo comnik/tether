@@ -997,6 +997,52 @@
         font-weight: 500;
       }
 
+      .image-witness-preview {
+        border: 1px solid var(--line-strong);
+        background: var(--surface-muted);
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .image-witness-preview img {
+        display: block;
+        width: 100%;
+        max-height: 290px;
+        object-fit: contain;
+        border: 1px solid var(--line);
+        background: #ffffff;
+      }
+
+      .image-witness-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--ink-soft);
+      }
+
+      .inspector-img {
+        display: block;
+        width: 100%;
+        max-height: 220px;
+        object-fit: contain;
+        padding: 8px;
+        background: #ffffff;
+      }
+
+      .result-thumb {
+        display: block;
+        width: 100%;
+        max-height: 200px;
+        object-fit: contain;
+        border: 1px solid var(--line);
+        background: #ffffff;
+      }
+
       .raw-toggle {
         margin-top: 2px;
       }
@@ -1310,6 +1356,18 @@
                 </label>
                 <textarea class="code-editor" id="editor-source" spellcheck="false"></textarea>
               </div>
+              <div class="editor-field" id="editor-image-wrap" hidden>
+                <label>
+                  <span>Image witness preview (sent as binary image/png)</span>
+                </label>
+                <div class="image-witness-preview">
+                  <img id="editor-image-preview" alt="Screenshot witness preview" />
+                  <div class="image-witness-meta">
+                    <span id="editor-image-meta"></span>
+                    <span>Multimodal witness · Jev vision</span>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div class="sheet-actions">
@@ -1359,6 +1417,7 @@
                 <strong id="inspector-title"></strong>
                 <button class="inspector-close" id="inspector-close" type="button">Close ✕</button>
               </div>
+              <img class="inspector-img" id="inspector-img" hidden alt="Witness image preview" />
               <pre class="inspector-pre" id="inspector-pre"></pre>
             </div>
 
@@ -1743,40 +1802,58 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
             id: 'competitive-intel',
             num: '04',
             shortTitle: 'Competitive Intel',
-            title: 'Live BM25 Truth Index',
+            title: 'Multimodal BM25 Truth Index',
             defaultSpace: 'demo-intel',
             description:
-              'Track multiple competitors with grounded briefs and query across the tether with full-text search — when one competitor raises prices, only that brief drifts while the rest stay green.',
+              'Ground competitor Alpha Cloud directly against pricing-page PNG screenshots (verified via Jev vision) alongside text-grounded Beta Cloud in one BM25 truth index — when Alpha’s screenshot changes to $59/mo, only Alpha drifts.',
             beats: [
               {
                 id: 'ci-1',
                 bot: 'Scout A',
                 role: 'source',
                 op: 'put_witness',
-                title: 'Snapshot Alpha Cloud pricing ($29 Pro)',
-                cue: 'Ingest competitor Alpha Cloud’s pricing page as a witness.',
-                desc: 'Stores intel/alpha-pricing.txt with Free and Pro pricing.',
-                uri: 'intel/alpha-pricing.txt',
-                content: `Alpha Cloud Pricing
-- Free tier: 10000 requests per month
-- Pro tier: 29 USD per month with 500000 requests
-`,
+                title: 'Upload Alpha Cloud pricing screenshot ($29 Pro)',
+                cue: 'Ingest a <em>PNG screenshot</em> of competitor Alpha Cloud’s pricing page as a binary image witness in R2.',
+                desc: 'Stores intel/alpha-pricing.png (image/png) showing Free ($0 / 10,000 req/mo) and Pro ($29 / 500,000 req/mo).',
+                uri: 'intel/alpha-pricing.png',
+                imageAsset: '/assets/alpha-pricing-v1.png',
+                contentType: 'image/png',
               },
               {
                 id: 'ci-2',
                 bot: 'Scout A',
                 role: 'a',
                 op: 'publish',
-                title: 'Publish grounded Alpha Cloud brief',
-                cue: 'Scout A indexes verified claims about <em>Alpha Cloud</em>.',
-                desc: 'Publishes intel/alpha witnessed against intel/alpha-pricing.txt.',
+                title: 'Ground Alpha Cloud brief against the screenshot',
+                cue: 'Jev inspects the <em>PNG screenshot pixels</em> directly to verify Scout A’s pricing claims.',
+                desc: 'Publishes intel/alpha witnessed against intel/alpha-pricing.png. Try the $19 quick-variant to see Tether reject a misread screenshot with 422.',
                 path: 'intel/alpha',
                 source: `(claim "Alpha Cloud Pro tier costs 29 USD per month"
-  (witness "intel/alpha-pricing.txt"))
+  (witness "intel/alpha-pricing.png"))
 
-(claim "Alpha Cloud Free tier includes 10000 requests per month"
-  (witness "intel/alpha-pricing.txt"))
+(claim "Alpha Cloud Free tier includes 10,000 requests per month"
+  (witness "intel/alpha-pricing.png"))
 `,
+                variants: [
+                  {
+                    label: 'Accurate ($29)',
+                    source: `(claim "Alpha Cloud Pro tier costs 29 USD per month"
+  (witness "intel/alpha-pricing.png"))
+
+(claim "Alpha Cloud Free tier includes 10,000 requests per month"
+  (witness "intel/alpha-pricing.png"))
+`,
+                  },
+                  {
+                    label: 'Misread price ($19 — 422)',
+                    source: `(claim "Alpha Cloud Pro tier costs 19 USD per month"
+  (witness "intel/alpha-pricing.png"))
+
+(claim "Alpha Cloud Free tier includes 10,000 requests per month"
+  (witness "intel/alpha-pricing.png"))
+`,
+                  },
+                ],
               },
               {
                 id: 'ci-3',
@@ -1784,7 +1861,7 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
                 role: 'source',
                 op: 'put_witness',
                 title: 'Snapshot Beta Cloud pricing ($49 Pro)',
-                cue: 'Ingest a second competitor, <em>Beta Cloud</em>, for comparison.',
+                cue: 'Ingest a second competitor, <em>Beta Cloud</em>, as a plain-text witness for side-by-side comparison.',
                 desc: 'Stores intel/beta-pricing.txt.',
                 uri: 'intel/beta-pricing.txt',
                 content: `Beta Cloud Pricing
@@ -1814,8 +1891,8 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
                 role: 'c',
                 op: 'search',
                 title: 'Search "Pro tier" across the tether',
-                cue: 'A single <em>BM25 search</em> returns live verified claims from both competitors.',
-                desc: 'Runs GET /tethers/:tether/search?q=Pro tier — both Alpha and Beta claims come back live and verified.',
+                cue: 'A single <em>BM25 search</em> returns live verified claims grounded in both PNG screenshots and text files.',
+                desc: 'Runs GET /tethers/:tether/search?q=Pro tier — both Alpha (image-witnessed) and Beta (text-witnessed) claims come back live and verified.',
                 query: 'Pro tier',
                 kind: 'all',
               },
@@ -1824,23 +1901,21 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
                 bot: 'Price Hike',
                 role: 'source',
                 op: 'put_witness',
-                title: 'Alpha Cloud quietly raises Pro to $59/mo',
-                cue: 'Alpha raises Pro from $29 to <em>$59/mo</em> — only Alpha’s brief is marked dirty.',
-                desc: 'Updates intel/alpha-pricing.txt; intel/beta remains completely clean.',
-                uri: 'intel/alpha-pricing.txt',
-                content: `Alpha Cloud Pricing
-- Free tier: 10000 requests per month
-- Pro tier: 59 USD per month with 500000 requests
-`,
+                title: 'New Alpha Cloud screenshot: Pro jumps to $59/mo',
+                cue: 'Alpha quietly raises Pro from $29 to <em>$59/mo</em> on its pricing page — uploading the new screenshot dirties only intel/alpha.',
+                desc: 'Updates intel/alpha-pricing.png with the new $59 screenshot; intel/beta remains completely clean.',
+                uri: 'intel/alpha-pricing.png',
+                imageAsset: '/assets/alpha-pricing-v2.png',
+                contentType: 'image/png',
               },
               {
                 id: 'ci-7',
                 bot: 'Strategy Bot',
                 role: 'c',
                 op: 'search',
-                title: 'Re-run search "Pro tier" — isolate the drift',
-                cue: 'Next search flags <em>intel/alpha</em> as drifted while Beta stays green.',
-                desc: 'Search automatically repairs dirty briefs in scope, excluding Alpha’s stale $29 claim while keeping Beta’s $49 claim live.',
+                title: 'Re-run search "Pro tier" — isolate visual drift',
+                cue: 'Next search re-verifies <em>intel/alpha</em> against the new $59 screenshot, flagging it drifted while Beta stays green.',
+                desc: 'Search automatically repairs dirty briefs in scope via multimodal Jev, excluding Alpha’s stale $29 claim while keeping Beta’s $49 claim live.',
                 query: 'Pro tier',
                 kind: 'all',
               },
@@ -1936,6 +2011,9 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
           editorSourceLabel: document.getElementById('editor-source-label'),
           quickVariants: document.getElementById('quick-variants'),
           editorSource: document.getElementById('editor-source'),
+          editorImageWrap: document.getElementById('editor-image-wrap'),
+          editorImagePreview: document.getElementById('editor-image-preview'),
+          editorImageMeta: document.getElementById('editor-image-meta'),
           btnRunBeat: document.getElementById('btn-run-beat'),
           btnRestoreBeat: document.getElementById('btn-restore-beat'),
           btnPrevBeat: document.getElementById('btn-prev-beat'),
@@ -1949,6 +2027,7 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
           inspectorBox: document.getElementById('inspector-box'),
           inspectorTitle: document.getElementById('inspector-title'),
           inspectorClose: document.getElementById('inspector-close'),
+          inspectorImg: document.getElementById('inspector-img'),
           inspectorPre: document.getElementById('inspector-pre'),
           countNotesBadge: document.getElementById('count-notes-badge'),
           countWitnessesBadge: document.getElementById('count-witnesses-badge'),
@@ -1972,8 +2051,35 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
           drafts: {}, // beat.id -> { uri, path, source, content, query, kind }
           results: {}, // beat.id -> { status, elapsedMs, data, error, op }
           ledger: { briefs: [], witnesses: [], status: null },
+          inspectorObjectUrl: null,
           running: false,
         };
+
+        function showInspectorText(title, text) {
+          if (state.inspectorObjectUrl) {
+            URL.revokeObjectURL(state.inspectorObjectUrl);
+            state.inspectorObjectUrl = null;
+          }
+          el.inspectorTitle.textContent = title;
+          el.inspectorImg.hidden = true;
+          el.inspectorImg.removeAttribute('src');
+          el.inspectorPre.hidden = false;
+          el.inspectorPre.textContent = text;
+          el.inspectorBox.hidden = false;
+        }
+
+        function showInspectorImage(title, blob) {
+          if (state.inspectorObjectUrl) {
+            URL.revokeObjectURL(state.inspectorObjectUrl);
+          }
+          state.inspectorObjectUrl = URL.createObjectURL(blob);
+          el.inspectorTitle.textContent = title;
+          el.inspectorPre.hidden = true;
+          el.inspectorPre.textContent = '';
+          el.inspectorImg.src = state.inspectorObjectUrl;
+          el.inspectorImg.hidden = false;
+          el.inspectorBox.hidden = false;
+        }
 
         function isBriefTarget(uri) {
           return state.ledger.briefs.some((b) => b.path === uri);
@@ -2068,10 +2174,12 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
           let data;
           if (ct.includes('application/json')) {
             data = await res.json();
+          } else if (ct.startsWith('image/')) {
+            data = await res.blob();
           } else {
             data = await res.text();
           }
-          return { ok: res.ok, status: res.status, elapsedMs, data };
+          return { ok: res.ok, status: res.status, elapsedMs, contentType: ct, data };
         }
 
         async function connectAndCheck() {
@@ -2198,15 +2306,26 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
           try {
             let res;
             if (beat.op === 'put_witness') {
-              res = await tetherFetch(`/tethers/${sp}/witnesses`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  uri: draft.uri.trim(),
-                  content: draft.content,
-                  content_type: 'text/plain; charset=utf-8',
-                }),
-              });
+              if (beat.imageAsset) {
+                const imgResp = await fetch(beat.imageAsset);
+                if (!imgResp.ok) throw new Error(`Failed to load ${beat.imageAsset} (${imgResp.status})`);
+                const imgBuf = await imgResp.arrayBuffer();
+                res = await tetherFetch(`/tethers/${sp}/witnesses?uri=${encodeURIComponent(draft.uri.trim())}`, {
+                  method: 'PUT',
+                  headers: { 'Content-Type': beat.contentType || 'image/png' },
+                  body: imgBuf,
+                });
+              } else {
+                res = await tetherFetch(`/tethers/${sp}/witnesses`, {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    uri: draft.uri.trim(),
+                    content: draft.content,
+                    content_type: 'text/plain; charset=utf-8',
+                  }),
+                });
+              }
             } else if (beat.op === 'publish') {
               // Automatically supply CAS expected_sha256 if brief already exists in tether
               const existing = state.ledger.briefs.find((b) => b.path === draft.path.trim());
@@ -2395,7 +2514,9 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
           const beat = currentBeat();
           const draft = getDraft(beat);
           if (beat.op === 'put_witness') {
-            el.httpPreview.textContent = `PUT /witnesses  →  ${draft.uri}`;
+            el.httpPreview.textContent = beat.imageAsset
+              ? `PUT /witnesses?uri=${draft.uri}  (${beat.contentType || 'image/png'})`
+              : `PUT /witnesses  →  ${draft.uri}`;
           } else if (beat.op === 'publish') {
             el.httpPreview.textContent = `POST /publish  →  ${draft.path}`;
           } else if (beat.op === 'get_brief') {
@@ -2421,6 +2542,7 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
 
           el.btnPrevBeat.disabled = state.beatIdx === 0;
           el.btnNextBeat.disabled = state.beatIdx >= sc.beats.length - 1;
+          el.editorImageWrap.hidden = true;
 
           // Meta fields per op
           if (beat.op === 'put_witness') {
@@ -2434,10 +2556,18 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
               draft.uri = e.target.value;
               updateHttpPreview();
             });
-            el.editorSourceWrap.hidden = false;
-            el.editorSourceLabel.textContent = 'Witness file content (editable)';
-            el.editorSource.value = draft.content;
-            el.quickVariants.innerHTML = '';
+            if (beat.imageAsset) {
+              el.editorSourceWrap.hidden = true;
+              el.editorImageWrap.hidden = false;
+              el.editorImagePreview.src = beat.imageAsset;
+              el.editorImageMeta.textContent = `${beat.imageAsset} (${beat.contentType || 'image/png'})`;
+              el.quickVariants.innerHTML = '';
+            } else {
+              el.editorSourceWrap.hidden = false;
+              el.editorSourceLabel.textContent = 'Witness file content (editable)';
+              el.editorSource.value = draft.content;
+              el.quickVariants.innerHTML = '';
+            }
           } else if (beat.op === 'publish') {
             el.editorMetaRow.innerHTML = `
               <div class="editor-field">
@@ -2743,7 +2873,11 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
               `
               : `<p class="result-summary-note">Stored <strong>${escapeHtml(r.data?.uri)}</strong> (${r.data?.byte_length ?? 0} bytes) in content-addressed R2 storage.</p>`;
 
-            el.resultContent.innerHTML = `<div class="result-body">${dirtyHtml}${rawBlock}</div>`;
+            const thumbHtml = beat.imageAsset
+              ? `<img class="result-thumb" src="${escapeHtml(beat.imageAsset)}" alt="${escapeHtml(r.data?.uri || 'Witness image')}" />`
+              : '';
+
+            el.resultContent.innerHTML = `<div class="result-body">${thumbHtml}${dirtyHtml}${rawBlock}</div>`;
             return;
           }
 
@@ -2987,7 +3121,7 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
                 const sp = encodeURIComponent(state.space);
                 const encPath = briefPath.split('/').map(encodeURIComponent).join('/');
                 const res = await tetherFetch(`/tethers/${sp}/briefs/${encPath}?include=source`);
-                el.inspectorTitle.textContent = briefPath;
+                let bodyText;
                 if (res.ok && res.data) {
                   const sections = [];
                   if (res.data.markdown) {
@@ -2996,12 +3130,11 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
                   if (res.data.source) {
                     sections.push(`── Raw .brief Source ──\n${res.data.source.trim()}`);
                   }
-                  el.inspectorPre.textContent =
-                    sections.length > 0 ? sections.join('\n\n') : JSON.stringify(res.data, null, 2);
+                  bodyText = sections.length > 0 ? sections.join('\n\n') : JSON.stringify(res.data, null, 2);
                 } else {
-                  el.inspectorPre.textContent = JSON.stringify(res.data, null, 2);
+                  bodyText = JSON.stringify(res.data, null, 2);
                 }
-                el.inspectorBox.hidden = false;
+                showInspectorText(briefPath, bodyText);
                 await refreshLedger();
               });
             });
@@ -3014,13 +3147,16 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
               .map((w) => {
                 const sha = (w.content_sha256 || '').slice(0, 8);
                 const isUrl = typeof w.uri === 'string' && w.uri.startsWith('https://');
+                const isImage = typeof w.content_type === 'string' && w.content_type.startsWith('image/');
+                const badgeLabel = isUrl ? 'URL' : isImage ? 'IMG' : 'Blob';
+                const badgeTone = isUrl || isImage ? ' data-tone="grounded"' : '';
                 return `
                   <button class="ledger-row" type="button" data-inspect-wit="${escapeHtml(w.uri)}">
                     <div class="ledger-row-main">
                       <span class="ledger-path">${escapeHtml(w.uri)}</span>
                       <span class="ledger-sub">sha256:${sha} | ${w.byte_length ?? 0}B</span>
                     </div>
-                    <span class="badge"${isUrl ? ' data-tone="grounded"' : ''}>${isUrl ? 'URL' : 'Blob'}</span>
+                    <span class="badge"${badgeTone}>${badgeLabel}</span>
                   </button>
                 `;
               })
@@ -3031,9 +3167,11 @@ Summary: Elevated HTTP 502 errors in us-east-1 were caused by an expired TLS cer
                 const uri = btn.dataset.inspectWit;
                 const sp = encodeURIComponent(state.space);
                 const res = await tetherFetch(`/tethers/${sp}/witnesses?uri=${encodeURIComponent(uri)}&include=blob`);
-                el.inspectorTitle.textContent = uri;
-                el.inspectorPre.textContent = typeof res.data === 'string' ? res.data : JSON.stringify(res.data, null, 2);
-                el.inspectorBox.hidden = false;
+                if (res.ok && res.data instanceof Blob) {
+                  showInspectorImage(uri, res.data);
+                } else {
+                  showInspectorText(uri, typeof res.data === 'string' ? res.data : JSON.stringify(res.data, null, 2));
+                }
               });
             });
           }
