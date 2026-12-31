@@ -1007,7 +1007,7 @@ export async function handleMcpRequest(
         resources: {},
         prompts: {},
       },
-      serverInfo: { name: "tether", version: "0.3.0" },
+      serverInfo: { name: "tether", version: "0.4.0" },
       instructions: buildInstructions(defaultTether, origin),
     });
   }
