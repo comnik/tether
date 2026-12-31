@@ -15,6 +15,8 @@ interface JsonRpcRequest {
 
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 
+const WRITE_MCP_TOOLS = new Set(["publish", "put_witness", "delete_brief", "delete_witness"]);
+
 const TETHER_SKILL_NOTE =
   "Note: You are running over the tether MCP server. Substitute `put_witness` + `publish` / `about` / `get_brief` for local `autoground check` CLI commands.";
 
@@ -98,7 +100,7 @@ function rpcError(
   });
 }
 
-function toolDefinitions(defaultTether?: string) {
+function toolDefinitions(defaultTether?: string, readonly = false) {
   const tetherProp = {
     type: "string",
     description: defaultTether
@@ -108,7 +110,7 @@ function toolDefinitions(defaultTether?: string) {
   const reqTether = defaultTether ? [] : ["tether"];
   const skillNames = BUNDLED_SKILLS.map((s) => s.name);
 
-  return [
+  const allTools = [
     {
       name: "publish",
       description:
@@ -349,6 +351,7 @@ function toolDefinitions(defaultTether?: string) {
       },
     },
   ];
+  return readonly ? allTools.filter((t) => !WRITE_MCP_TOOLS.has(t.name)) : allTools;
 }
 
 async function callTool(
@@ -357,10 +360,17 @@ async function callTool(
   env: Env,
   ctx: ExecutionContext,
   defaultTether?: string,
+  readonly = false,
 ): Promise<{
   content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
   isError?: boolean;
 }> {
+  if (readonly && WRITE_MCP_TOOLS.has(name)) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: JSON.stringify({ error: "forbidden: token is read-only" }) }],
+    };
+  }
   if (name === "read_skill") {
     const skillName = typeof args.name === "string" ? args.name : "";
     const skill = findSkill(skillName);
@@ -963,7 +973,9 @@ export async function handleMcpRequest(
   env: Env,
   ctx: ExecutionContext,
   defaultTether?: string,
+  options?: { readonly?: boolean },
 ): Promise<Response> {
+  const readonly = options?.readonly === true;
   if (request.method !== "POST") {
     return Response.json(
       { error: "MCP endpoint expects POST with JSON-RPC 2.0 payload" },
@@ -1005,7 +1017,7 @@ export async function handleMcpRequest(
   }
 
   if (body.method === "tools/list") {
-    return rpcResult(body.id, { tools: toolDefinitions(defaultTether) });
+    return rpcResult(body.id, { tools: toolDefinitions(defaultTether, readonly) });
   }
 
   if (body.method === "tools/call") {
@@ -1018,7 +1030,7 @@ export async function handleMcpRequest(
     if (typeof toolName !== "string") {
       return rpcError(body.id, -32602, "Invalid params: `name` is required");
     }
-    const result = await callTool(toolName, toolArgs, env, ctx, defaultTether);
+    const result = await callTool(toolName, toolArgs, env, ctx, defaultTether, readonly);
     return rpcResult(body.id, result);
   }
 

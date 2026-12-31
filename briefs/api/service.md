@@ -7,7 +7,7 @@
 - **Route discovery fallback:** Unknown paths return HTTP `404` with the list of supported routes.
 - **Minimal read-only web UI:** `GET /`, `GET /ui`, and `GET /ui/:tether` serve a lightweight HTML viewer (`src/ui.ts`) for browsing verbalized briefs, proof trees, witnesses, and drifted links, plus a `.zip` export trigger.
 - **Zero-dependency `.zip` export:** `GET /tethers/:tether/export` downloads a replayable `.zip` archive (`manifest.json`, `witnesses/...`, `briefs/...`) assembled in the stateless Worker directly from R2 (`src/export.ts`, `src/zip.ts`).
-- **Optional bearer authentication:** When the `AUTH_TOKEN` secret is set, API routes other than `GET /health`, the static UI shell (`GET /`, `GET /ui`, `GET /ui/:tether`), and HMAC-authenticated GitHub webhooks require `Authorization: Bearer <AUTH_TOKEN>` (returning HTTP `401` JSON on mismatch). `GET /health` reports `auth_enabled`.
+- **Optional bearer authentication:** When `AUTH_TOKEN` or `SCOPED_AUTH_TOKENS` is set, API routes other than `GET /health`, the static UI shell (`GET /`, `GET /ui`, `GET /ui/:tether`), and HMAC-authenticated GitHub webhooks require `Authorization: Bearer <token>` (returning HTTP `401` JSON on mismatch). `AUTH_TOKEN` grants full admin access, while `SCOPED_AUTH_TOKENS` maps individual tokens to allowed tether names (with optional `readonly: true` mode, returning HTTP `403` JSON for disallowed tethers, mutations, or global routes). `GET /health` reports `auth_enabled`.
 
 <!--
 ```brief
@@ -22,8 +22,8 @@
 (claim "GET /tethers/:tether/export dispatches to handleWorkerExportTether to build a zip archive containing manifest.json, witnesses, and briefs from env.BLOBS"
   (witness "../../src/index.ts" "../../src/export.ts"))
 
-(claim "When env.AUTH_TOKEN is set, src/index.ts checks Authorization Bearer using timingSafeEqual on protected API routes and returns HTTP 401 JSON on failure"
-  (witness "../../src/index.ts"))
+(claim "When env.AUTH_TOKEN or env.SCOPED_AUTH_TOKENS is set, src/auth.ts and src/index.ts verify Authorization Bearer using timingSafeEqual on protected API routes, returning HTTP 401 JSON on authentication failure and HTTP 403 JSON when a scoped token accesses disallowed routes, tethers, or write operations"
+  (witness "../../src/auth.ts" "../../src/index.ts"))
 
 (claim "engine_info returns JSON with default_model, question_budget, and default_body_bytes"
   (witness "../../wasm/src/lib.rs"))

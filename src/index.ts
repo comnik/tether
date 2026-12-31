@@ -1,3 +1,4 @@
+import { authenticateRequest, authorizeGlobal, authorizeTether, isAuthEnabled } from "./auth";
 import { putContentAddressedBlob, tetherHashHex } from "./blobs";
 import { GroundedDomainDO } from "./domain-do";
 import type { Env, WorkerExports } from "./env";
@@ -15,36 +16,6 @@ export { GroundedDomainDO };
 
 function getTetherNamespace(ctx: ExecutionContext): DurableObjectNamespace<GroundedDomainDO> {
   return (ctx as unknown as { exports: WorkerExports }).exports.GroundedDomainDO;
-}
-
-function timingSafeEqual(a: string, b: string): boolean {
-  const enc = new TextEncoder();
-  const ab = enc.encode(a);
-  const bb = enc.encode(b);
-  if (ab.byteLength !== bb.byteLength) {
-    return false;
-  }
-  let diff = 0;
-  for (let i = 0; i < ab.byteLength; i++) {
-    diff |= ab[i] ^ bb[i];
-  }
-  return diff === 0;
-}
-
-function checkBearerAuth(request: Request, env: Env): Response | null {
-  const expected = env.AUTH_TOKEN;
-  if (!expected) {
-    return null;
-  }
-  const auth = request.headers.get("authorization") ?? "";
-  const prefix = "Bearer ";
-  if (!auth.startsWith(prefix) || !timingSafeEqual(auth.slice(prefix.length), expected)) {
-    return Response.json(
-      { error: "unauthorized" },
-      { status: 401, headers: { "www-authenticate": "Bearer" } },
-    );
-  }
-  return null;
 }
 
 async function handleWorkerPutBrief(
@@ -285,7 +256,7 @@ export default {
       return Response.json({
         ok: true,
         service: "tether",
-        auth_enabled: Boolean(env.AUTH_TOKEN),
+        auth_enabled: isAuthEnabled(env),
         engine: {
           ...wasmInfo,
           default_model: WORKERS_AI_JEV_MODEL,
@@ -306,26 +277,33 @@ export default {
     // GitHub push webhooks authenticate via X-Hub-Signature-256 when GITHUB_WEBHOOK_SECRET is set.
     const ghWebhookMatch = url.pathname.match(/^\/tethers\/([^/]+)\/webhooks\/github$/);
     if (ghWebhookMatch) {
-      if (!env.GITHUB_WEBHOOK_SECRET) {
-        const authError = checkBearerAuth(request, env);
-        if (authError) return authError;
-      }
       const tether = decodeURIComponent(ghWebhookMatch[1]);
+      if (!env.GITHUB_WEBHOOK_SECRET) {
+        const auth = authenticateRequest(request, env);
+        if (!auth.ok) return auth.response;
+        const authz = authorizeTether(auth.principal, tether, request.method, "/webhooks/github");
+        if (authz) return authz;
+      }
       const tetherNs = getTetherNamespace(ctx);
       const stub = tetherNs.get(tetherNs.idFromName(tether));
       return await handleGitHubWebhook(tether, request, env, stub);
     }
 
-    const authError = checkBearerAuth(request, env);
-    if (authError) {
-      return authError;
+    const auth = authenticateRequest(request, env);
+    if (!auth.ok) {
+      return auth.response;
     }
+    const principal = auth.principal;
 
     if (url.pathname === "/mcp") {
+      const authz = authorizeGlobal(principal);
+      if (authz) return authz;
       return await handleMcpRequest(request, env, ctx);
     }
 
     if (url.pathname === "/smoke/jev" && (request.method === "GET" || request.method === "POST")) {
+      const authz = authorizeGlobal(principal);
+      if (authz) return authz;
       const body =
         request.method === "POST"
           ? ((await request.json().catch(() => ({}))) as {
@@ -363,8 +341,14 @@ export default {
     if (match) {
       const tether = decodeURIComponent(match[1]);
       const subpath = match[2] || "/status";
+      const authz = authorizeTether(principal, tether, request.method, subpath);
+      if (authz) {
+        return authz;
+      }
       if (subpath === "/mcp") {
-        return await handleMcpRequest(request, env, ctx, tether);
+        return await handleMcpRequest(request, env, ctx, tether, {
+          readonly: principal.kind === "scoped" && principal.readonly,
+        });
       }
 
       const tetherNs = getTetherNamespace(ctx);

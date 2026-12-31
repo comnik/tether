@@ -62,11 +62,19 @@ To enable `typesafe/jev-1.14.0`, configure either **AI Gateway Unified Billing**
 npm run smoke:jev
 ```
 
-To lock down all endpoints (except `GET /health` and the static web UI shell) with a bearer token in production:
+To lock down all endpoints (except `GET /health` and the static web UI shell) with an admin bearer token in production:
 
 ```bash
-npx cf workers secrets update AUTH_TOKEN --worker tether --type secret_text --text "<your-token>"
+npx cf workers secrets update AUTH_TOKEN --worker tether --type secret_text --text "<your-admin-token>"
 ```
+
+To grant additional bearer tokens scoped to specific tethers (optionally read-only), set `SCOPED_AUTH_TOKENS` to a JSON map of token → allowed tether names (or `{ "tethers": [...], "readonly": true }`):
+
+```bash
+npx cf workers secrets update SCOPED_AUTH_TOKENS --worker tether --type secret_text --text '{"<colleague-token>":["shared-space"],"<viewer-token>":{"tethers":["shared-space"],"readonly":true}}'
+```
+
+Scoped tokens can only access `/tethers/<allowed-space>/*` (including `/tethers/<allowed-space>/mcp` and the web UI at `/ui/<allowed-space>`) and are rejected with HTTP `403` on other spaces and global endpoints (`/mcp`, `/smoke/jev`).
 
 > **Note for Python / scripted clients on `*.workers.dev`:** Cloudflare's default Browser Integrity Check on `*.workers.dev` rejects requests with the default `Python-urllib/...` `User-Agent` (HTTP `403`, error `1010`) before they reach the Worker. Set an explicit `User-Agent` header (e.g. `User-Agent: tether-client/0.1`), use `httpx`/`requests`, or bind a custom domain in Cloudflare with Browser Integrity Check disabled for `/mcp` and `/tethers/*`.
 
